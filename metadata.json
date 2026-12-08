@@ -1,0 +1,6 @@
+{
+  "name": "RayFlora",
+  "description": "Top-down home floor plan and smart plant care studio with dynamic sun shadows, live sunlight suitability meter, treatment scheduling, weather-aware delays, bulk operations, and AI leaf health diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

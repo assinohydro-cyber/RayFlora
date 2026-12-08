@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">RayFlora</string>
+    <string name="nav_floor_plan">Floor Plan</string>
+    <string name="nav_treatments">Treatments</string>
+    <string name="nav_plant_guide">Plant Guide</string>
+    <string name="nav_ai_health">AI Health</string>
+    <string name="notification_channel_name">Plant Care Reminders</string>
+    <string name="notification_channel_desc">Alerts 2 days prior and on treatment due dates</string>
+</resources>
