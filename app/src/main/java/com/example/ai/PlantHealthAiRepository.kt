@@ -1,9 +1,11 @@
 package com.example.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.model.TreatmentEntity
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 data class PlantHealthDiagnosis(
+    val detectedPlantName: String,
     val conditionName: String,
     val severity: String,
     val confidencePercent: Int,
@@ -31,13 +34,27 @@ data class PlantHealthDiagnosis(
     val recommendedTreatmentName: String,
     val matchedTreatmentId: String?,
     val actionSteps: List<String>,
-    val preventiveTip: String
+    val preventiveTip: String,
+    val isSamplePreview: Boolean = false
 )
 
-class PlantHealthAiRepository {
+interface LeafHealthAiRepository {
+    suspend fun diagnoseLeaf(
+        bitmap: Bitmap,
+        plantSpeciesName: String?,
+        availableTreatments: List<TreatmentEntity>
+    ): PlantHealthDiagnosis
+}
+
+class PlantHealthAiRepository(private val appContext: Context) : LeafHealthAiRepository {
     private val diagnosisSchema = Schema.obj(
         properties = mapOf(
-            "conditionName" to Schema.string(description = "Concise diagnosis title, e.g., Nitrogen Deficiency, Spider Mite Damage, Healthy Foliage"),
+            "detectedPlantName" to Schema.string(
+                description = "Detected plant species or common name from the photo, e.g., Tomato, Monstera, Rose, Unknown Plant"
+            ),
+            "conditionName" to Schema.string(
+                description = "Concise diagnosis title, e.g., Leafminer Larvae Trails, Nitrogen Deficiency, Spider Mite Damage, Healthy Foliage"
+            ),
             "severity" to Schema.enumeration(
                 values = listOf("Healthy", "Mild", "Moderate", "Severe"),
                 description = "Severity level of the plant leaf issue"
@@ -47,15 +64,17 @@ class PlantHealthAiRepository {
                 items = Schema.string(),
                 description = "2 to 4 visible leaf symptoms observed in the photo"
             ),
-            "likelyCause" to Schema.string(description = "Root biological, pest, nutritional, or environmental cause"),
+            "likelyCause" to Schema.string(
+                description = "Detailed explanation of the root biological, pest, nutritional, or environmental cause"
+            ),
             "recommendedTreatmentName" to Schema.string(
                 description = "Exact name of the best matching treatment from the provided Global Treatment Library, or 'Balanced Care Monitoring' if healthy"
             ),
             "actionSteps" to Schema.array(
                 items = Schema.string(),
-                description = "2 to 4 clear, practical remediation steps"
+                description = "3 to 4 clear, actionable remediation steps to fix the issue"
             ),
-            "preventiveTip" to Schema.string(description = "One concise tip to prevent recurrence")
+            "preventiveTip" to Schema.string(description = "One concise practical tip to prevent recurrence")
         )
     )
 
@@ -81,6 +100,17 @@ class PlantHealthAiRepository {
 
     private val fallbackModel by lazy {
         createModel(modelName = FALLBACK_MODEL_NAME, level = ThinkingLevel.MINIMAL)
+    }
+
+    private fun ensureFirebaseInitialized() {
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            val initialized = FirebaseApp.initializeApp(appContext)
+            if (initialized == null || FirebaseApp.getApps(appContext).isEmpty()) {
+                throw IllegalStateException(
+                    "Firebase is not configured in this APK build (google_app_id resource missing). Export/rebuild after Firebase setup so app/google-services.json is included."
+                )
+            }
+        }
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -118,11 +148,12 @@ class PlantHealthAiRepository {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    suspend fun diagnoseLeaf(
+    override suspend fun diagnoseLeaf(
         bitmap: Bitmap,
         plantSpeciesName: String?,
         availableTreatments: List<TreatmentEntity>
     ): PlantHealthDiagnosis {
+        ensureFirebaseInitialized()
         val scaledBitmap = scaleBitmapForUpload(bitmap, maxDim = 1024)
         val librarySummary = if (availableTreatments.isEmpty()) {
             "No custom treatments defined."
@@ -132,17 +163,17 @@ class PlantHealthAiRepository {
             }
         }
         val speciesContext = plantSpeciesName?.let { "The user reports this plant is: $it." }
-            ?: "Identify plant stress or nutrient/pest symptoms from the leaf photo."
+            ?: "Auto-detect the plant species from the photo and inspect every leaf carefully for pests, trails, spots, nutrient deficiencies, or environmental stress."
 
         val promptText = """
             You are an expert horticulturist and plant pathologist for RayFlora.
-            Analyze the uploaded leaf/plant photograph to detect nutrient deficiencies, pests, fungal spots, watering stress, or light burn.
+            Analyze the uploaded leaf/plant photograph to identify the plant and detect any pests (such as leafminers, aphids, spider mites, whiteflies), fungal diseases, nutrient deficiencies, watering stress, or light burn.
             $speciesContext
-            
+
             User's Global Treatment Library:
             $librarySummary
-            
-            Select the SINGLE best matching treatment name from the Global Treatment Library above for `recommendedTreatmentName` whenever an intervention helps. Return strict JSON matching the schema.
+
+            Provide a thorough explanation of the problem in `likelyCause`, clear visible signs in `symptomsObserved`, practical step-by-step fix instructions in `actionSteps`, and select the SINGLE best matching treatment name from the Global Treatment Library above for `recommendedTreatmentName` whenever an intervention helps. Return strict JSON matching the schema.
         """.trimIndent()
 
         val promptContent = content {
@@ -183,7 +214,11 @@ class PlantHealthAiRepository {
                 }
             }
 
+            val detectedPlant = json.optString("detectedPlantName", "").trim()
+                .ifBlank { plantSpeciesName ?: "Detected Plant" }
+
             PlantHealthDiagnosis(
+                detectedPlantName = detectedPlant,
                 conditionName = json.optString("conditionName", "Leaf Diagnostic"),
                 severity = json.optString("severity", "Mild"),
                 confidencePercent = json.optInt("confidencePercent", 85).coerceIn(1, 100),
@@ -192,7 +227,8 @@ class PlantHealthAiRepository {
                 recommendedTreatmentName = matched?.name ?: recName,
                 matchedTreatmentId = matched?.id,
                 actionSteps = steps,
-                preventiveTip = json.optString("preventiveTip", "")
+                preventiveTip = json.optString("preventiveTip", ""),
+                isSamplePreview = false
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Leaf diagnostic timed out after fallback attempt", e)

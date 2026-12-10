@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.OpenInNew
@@ -47,10 +49,12 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,7 +78,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.example.BuildConfig
+import com.example.data.local.DEFAULT_GITHUB_REPO
+import com.example.data.remote.ApkDownloadState
 import com.example.data.remote.GitHubReleaseInfo
+import com.example.notifications.TreatmentReminderWorker
 import com.example.ui.theme.StatusHealthyGreen
 import com.example.viewmodel.AppUpdateUiState
 import com.google.android.gms.location.LocationServices
@@ -475,14 +482,31 @@ fun FirstInstallOrPickerLocationDialog(
 @Composable
 fun GitHubUpdatesDialog(
     savedGithubRepo: String,
+    autoUpdateEnabled: Boolean = true,
+    autoDownloadUpdates: Boolean = true,
     updateState: AppUpdateUiState,
+    apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
+    onToggleAutoUpdate: (Boolean) -> Unit = {},
+    onToggleAutoDownload: (Boolean) -> Unit = {},
     onSaveAndCheckRepo: (String) -> Unit,
     onCheckNow: () -> Unit,
+    onDownloadUpdate: (GitHubReleaseInfo) -> Unit = {},
+    onInstallDownloadedApk: () -> Unit = {},
     onClearRepo: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var repoInput by remember(savedGithubRepo) { mutableStateOf(savedGithubRepo) }
+    var repoInput by remember(savedGithubRepo) {
+        mutableStateOf(savedGithubRepo.ifBlank { DEFAULT_GITHUB_REPO })
+    }
+    var hasNotifPermission by remember {
+        mutableStateOf(TreatmentReminderWorker.hasNotificationPermission(context))
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -547,7 +571,7 @@ fun GitHubUpdatesDialog(
                     value = repoInput,
                     onValueChange = { repoInput = it },
                     label = { Text("GitHub Repository (owner/repo or URL)") },
-                    placeholder = { Text("username/rayflora") },
+                    placeholder = { Text(DEFAULT_GITHUB_REPO) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -560,27 +584,22 @@ fun GitHubUpdatesDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Button(
-                        onClick = { onSaveAndCheckRepo(repoInput) },
+                        onClick = {
+                            if (repoInput.trim() == savedGithubRepo.trim() && savedGithubRepo.isNotBlank()) {
+                                onCheckNow()
+                            } else {
+                                onSaveAndCheckRepo(repoInput)
+                            }
+                        },
                         enabled = repoInput.isNotBlank() && updateState !is AppUpdateUiState.Checking,
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .testTag("save_check_github_btn")
+                            .testTag("check_github_now_btn")
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Save & Check")
-                    }
-                    if (savedGithubRepo.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = onCheckNow,
-                            enabled = updateState !is AppUpdateUiState.Checking,
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("check_github_now_btn")
-                        ) {
-                            Text("Recheck")
-                        }
+                        Text("Check for Updates")
                     }
                 }
 
@@ -593,7 +612,7 @@ fun GitHubUpdatesDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Link your GitHub repository above and publish versioned GitHub Releases (e.g. v1.2.0) with an APK asset to receive update alerts automatically.",
+                                text = "Tap \"Check for Updates\" to query GitHub releases for $repoInput and download the latest APK directly.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(12.dp)
@@ -641,7 +660,7 @@ fun GitHubUpdatesDialog(
                     is AppUpdateUiState.UpdateAvailable -> {
                         val rel = updateState.release
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
@@ -668,23 +687,18 @@ fun GitHubUpdatesDialog(
                                 Text(
                                     text = rel.releaseNotes,
                                     style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 5,
+                                    maxLines = 6,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Button(
-                                    onClick = {
-                                        val targetUrl = rel.apkDownloadUrl ?: rel.releasePageUrl
-                                        openExternalUrl(context, targetUrl)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("download_github_update_btn")
-                                ) {
-                                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (rel.apkDownloadUrl != null) "Download New APK on GitHub" else "Open GitHub Release")
-                                }
+
+                                ApkDownloadActionSection(
+                                    release = rel,
+                                    apkDownloadState = apkDownloadState,
+                                    onDownloadUpdate = { onDownloadUpdate(rel) },
+                                    onInstallDownloadedApk = onInstallDownloadedApk,
+                                    onOpenGitHubRelease = { openExternalUrl(context, rel.releasePageUrl) },
+                                    downloadButtonTag = "download_github_update_btn"
+                                )
                             }
                         }
                     }
@@ -710,13 +724,87 @@ fun GitHubUpdatesDialog(
                     }
                 }
 
-                if (savedGithubRepo.isNotBlank()) {
+                HorizontalDivider()
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Auto-push repository updates",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = "Checks GitHub automatically & sends push alerts",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoUpdateEnabled,
+                                onCheckedChange = { enabled ->
+                                    onToggleAutoUpdate(enabled)
+                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                modifier = Modifier.testTag("auto_update_switch")
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Auto-download APK when available",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = "Downloads release APK & opens installer automatically",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoDownloadUpdates,
+                                enabled = autoUpdateEnabled,
+                                onCheckedChange = onToggleAutoDownload,
+                                modifier = Modifier.testTag("auto_download_update_switch")
+                            )
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                            OutlinedButton(
+                                onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("Enable Update Push Notifications")
+                            }
+                        }
+                    }
+                }
+
+                if (savedGithubRepo.isNotBlank() && savedGithubRepo != DEFAULT_GITHUB_REPO) {
                     Row(
                         horizontalArrangement = Arrangement.End,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         TextButton(onClick = onClearRepo) {
-                            Text("Unlink Repository")
+                            Text("Reset to Default Repo")
                         }
                     }
                 }
@@ -728,6 +816,9 @@ fun GitHubUpdatesDialog(
 @Composable
 fun NewUpdateAvailableDialog(
     release: GitHubReleaseInfo,
+    apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
+    onDownloadUpdate: () -> Unit = {},
+    onInstallDownloadedApk: () -> Unit = {},
     onDismissLater: () -> Unit,
     onSkipVersion: () -> Unit
 ) {
@@ -743,7 +834,9 @@ fun NewUpdateAvailableDialog(
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(18.dp)
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -784,25 +877,18 @@ fun NewUpdateAvailableDialog(
                     text = release.releaseNotes,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 6,
+                    maxLines = 7,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Button(
-                    onClick = {
-                        val url = release.apkDownloadUrl ?: release.releasePageUrl
-                        openExternalUrl(context, url)
-                        onDismissLater()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("update_prompt_download_btn")
-                ) {
-                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Get Update from GitHub")
-                }
+                ApkDownloadActionSection(
+                    release = release,
+                    apkDownloadState = apkDownloadState,
+                    onDownloadUpdate = onDownloadUpdate,
+                    onInstallDownloadedApk = onInstallDownloadedApk,
+                    onOpenGitHubRelease = { openExternalUrl(context, release.releasePageUrl) },
+                    downloadButtonTag = "update_prompt_download_btn"
+                )
 
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -813,6 +899,136 @@ fun NewUpdateAvailableDialog(
                     }
                     TextButton(onClick = onDismissLater) {
                         Text("Later")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApkDownloadActionSection(
+    release: GitHubReleaseInfo,
+    apkDownloadState: ApkDownloadState,
+    onDownloadUpdate: () -> Unit,
+    onInstallDownloadedApk: () -> Unit,
+    onOpenGitHubRelease: () -> Unit,
+    downloadButtonTag: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        when (apkDownloadState) {
+            is ApkDownloadState.Downloading -> {
+                val pct = apkDownloadState.progressPercent.coerceIn(0, 100)
+                val mbDone = apkDownloadState.downloadedBytes / (1024f * 1024f)
+                val mbTotal = apkDownloadState.totalBytes / (1024f * 1024f)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (apkDownloadState.totalBytes > 0L) {
+                        LinearProgressIndicator(
+                            progress = { pct / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "Downloading APK... %d%% (%.1f / %.1f MB)",
+                                pct,
+                                mbDone,
+                                mbTotal
+                            ),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "Starting APK download...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            is ApkDownloadState.ReadyToInstall -> {
+                Button(
+                    onClick = onInstallDownloadedApk,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("install_downloaded_apk_btn")
+                ) {
+                    Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Install Update (${apkDownloadState.fileName})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (apkDownloadState.awaitingUnknownSourcesPermission) {
+                    Text(
+                        text = "Allow \"Install unknown apps\" for RayFlora in Android Settings, then tap Install Update above.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            is ApkDownloadState.Failed -> {
+                Text(
+                    text = apkDownloadState.message,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+                if (release.apkDownloadUrl != null) {
+                    Button(
+                        onClick = onDownloadUpdate,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag(downloadButtonTag)
+                    ) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Retry Download Update")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onOpenGitHubRelease,
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open GitHub Release")
+                    }
+                }
+            }
+
+            ApkDownloadState.Idle -> {
+                if (release.apkDownloadUrl != null) {
+                    val sizeHint = if (release.apkAssetSizeBytes > 0L) {
+                        String.format(Locale.US, " (%.1f MB)", release.apkAssetSizeBytes / (1024f * 1024f))
+                    } else {
+                        ""
+                    }
+                    Button(
+                        onClick = onDownloadUpdate,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag(downloadButtonTag)
+                    ) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Download Update$sizeHint", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Button(
+                        onClick = onOpenGitHubRelease,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag(downloadButtonTag)
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open GitHub Release")
                     }
                 }
             }

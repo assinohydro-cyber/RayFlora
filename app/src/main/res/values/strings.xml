@@ -6,4 +6,6 @@
     <string name="nav_ai_health">AI Health</string>
     <string name="notification_channel_name">Plant Care Reminders</string>
     <string name="notification_channel_desc">Alerts 2 days prior and on treatment due dates</string>
+    <string name="update_notification_channel_name">App Updates</string>
+    <string name="update_notification_channel_desc">Automatic notifications when a new RayFlora release is published on GitHub</string>
 </resources>

@@ -13,7 +13,7 @@ val OnTerracottaSecondary = Color(0xFFFFFFFF)
 val TerracottaContainer = Color(0xFFFFE6DC)
 val OnTerracottaContainer = Color(0xFF531E0C)
 
-val SunAmberTertiary = Color(0xFFE7A227)
+val SunAmberTertiary = Color(0xFFD99214)
 val OnSunAmberTertiary = Color(0xFF3A2400)
 val SunAmberContainer = Color(0xFFFFF2D4)
 val OnSunAmberContainer = Color(0xFF4A2E00)

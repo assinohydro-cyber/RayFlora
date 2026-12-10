@@ -6,7 +6,7 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import okhttp3.OkHttpClient
-import retrofit2.HttpException
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.GET
@@ -49,7 +49,19 @@ interface GitHubApiService {
     suspend fun getLatestRelease(
         @Path("owner") owner: String,
         @Path("repo") repo: String
-    ): GitHubReleaseDto
+    ): Response<GitHubReleaseDto>
+
+    @Headers(
+        "Accept: application/vnd.github+json",
+        "X-GitHub-Api-Version: 2022-11-28",
+        "User-Agent: RayFlora-Android"
+    )
+    @GET("repos/{owner}/{repo}/releases")
+    suspend fun getReleases(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Query("per_page") perPage: Int = 5
+    ): Response<List<GitHubReleaseDto>>
 
     @Headers(
         "Accept: application/vnd.github+json",
@@ -61,7 +73,7 @@ interface GitHubApiService {
         @Path("owner") owner: String,
         @Path("repo") repo: String,
         @Query("per_page") perPage: Int = 5
-    ): List<GitHubTagDto>
+    ): Response<List<GitHubTagDto>>
 }
 
 data class GitHubReleaseInfo(
@@ -72,6 +84,8 @@ data class GitHubReleaseInfo(
     val releaseNotes: String,
     val releasePageUrl: String,
     val apkDownloadUrl: String?,
+    val apkAssetName: String? = null,
+    val apkAssetSizeBytes: Long = 0L,
     val publishedDate: String?,
     val isNewerThanCurrent: Boolean
 )
@@ -105,68 +119,104 @@ class GitHubUpdateRepository {
         val slug = "$owner/$repo"
 
         return try {
-            val release = try {
-                service.getLatestRelease(owner, repo)
-            } catch (httpErr: HttpException) {
-                if (httpErr.code() == 404) {
-                    // Fallback to repository tags if only tags were pushed without a GitHub Release
-                    val tags = service.getTags(owner, repo)
-                    val topTag = tags.firstOrNull()
-                        ?: return Result.failure(
-                            IllegalStateException("Repository \"$slug\" was found or is private, and has no published GitHub releases or version tags yet.")
-                        )
-                    val cleanRemote = normalizeVersion(topTag.name)
-                    val newer = isNewerVersion(topTag.name, currentVersionName)
-                    return Result.success(
-                        GitHubReleaseInfo(
-                            repoSlug = slug,
-                            latestVersionTag = topTag.name,
-                            latestVersionClean = cleanRemote,
-                            releaseTitle = "Tag ${topTag.name}",
-                            releaseNotes = "Latest Git tag from github.com/$slug. Publish a GitHub Release with an APK asset for direct APK downloads.",
-                            releasePageUrl = "https://github.com/$slug/releases",
-                            apkDownloadUrl = null,
-                            publishedDate = null,
-                            isNewerThanCurrent = newer
-                        )
-                    )
-                } else {
-                    throw httpErr
+            val latestResp = service.getLatestRelease(owner, repo)
+            if (latestResp.isSuccessful) {
+                val release = latestResp.body()
+                if (release != null) {
+                    return Result.success(release.toReleaseInfo(slug, currentVersionName))
                 }
             }
 
-            val apkAsset = release.assets.firstOrNull { asset ->
-                asset.name.endsWith(".apk", ignoreCase = true) && asset.browserDownloadUrl.isNotBlank()
-            }
-            val cleanRemote = normalizeVersion(release.tagName)
-            val newer = !release.draft && isNewerVersion(release.tagName, currentVersionName)
-            val fallbackUrl = release.htmlUrl.ifBlank { "https://github.com/$slug/releases/latest" }
+            val latestCode = latestResp.code()
+            if (latestCode == 404) {
+                // Either no stable release published yet, or repo does not exist / is private
+                val releasesResp = service.getReleases(owner, repo)
+                if (releasesResp.isSuccessful) {
+                    val publishedRelease = releasesResp.body().orEmpty().firstOrNull { !it.draft }
+                    if (publishedRelease != null) {
+                        return Result.success(publishedRelease.toReleaseInfo(slug, currentVersionName))
+                    }
+                }
 
-            Result.success(
-                GitHubReleaseInfo(
-                    repoSlug = slug,
-                    latestVersionTag = release.tagName,
-                    latestVersionClean = cleanRemote,
-                    releaseTitle = release.name?.takeIf { it.isNotBlank() } ?: "Release ${release.tagName}",
-                    releaseNotes = release.body?.trim().orEmpty().ifBlank { "Update available on GitHub." },
-                    releasePageUrl = fallbackUrl,
-                    apkDownloadUrl = apkAsset?.browserDownloadUrl,
-                    publishedDate = release.publishedAt?.take(10),
-                    isNewerThanCurrent = newer
+                val tagsResp = service.getTags(owner, repo)
+                if (tagsResp.isSuccessful) {
+                    val topTag = tagsResp.body().orEmpty().firstOrNull()
+                    if (topTag != null) {
+                        val cleanRemote = normalizeVersion(topTag.name)
+                        val newer = isNewerVersion(topTag.name, currentVersionName)
+                        return Result.success(
+                            GitHubReleaseInfo(
+                                repoSlug = slug,
+                                latestVersionTag = topTag.name,
+                                latestVersionClean = cleanRemote,
+                                releaseTitle = "Tag ${topTag.name}",
+                                releaseNotes = "Latest Git tag from github.com/$slug. Publish a GitHub Release with an APK asset for direct APK downloads.",
+                                releasePageUrl = "https://github.com/$slug/releases",
+                                apkDownloadUrl = null,
+                                publishedDate = null,
+                                isNewerThanCurrent = newer
+                            )
+                        )
+                    }
+                    // Public repo exists, just has 0 releases and 0 tags so far -> treat cleanly as current
+                    return Result.success(
+                        GitHubReleaseInfo(
+                            repoSlug = slug,
+                            latestVersionTag = "v${normalizeVersion(currentVersionName)}",
+                            latestVersionClean = normalizeVersion(currentVersionName),
+                            releaseTitle = "No Releases Published Yet",
+                            releaseNotes = "Repository github.com/$slug has no published releases yet.",
+                            releasePageUrl = "https://github.com/$slug/releases",
+                            apkDownloadUrl = null,
+                            publishedDate = null,
+                            isNewerThanCurrent = false
+                        )
+                    )
+                }
+
+                val detailCode = tagsResp.code()
+                Log.i("GitHubUpdateRepo", "No public releases or repo found yet for $slug (HTTP $detailCode)")
+                return Result.failure(
+                    IllegalStateException(
+                        "No public release found at github.com/$slug yet. Make sure the repository is public and has a published GitHub Release."
+                    )
                 )
-            )
-        } catch (e: HttpException) {
-            Log.e("GitHubUpdateRepo", "GitHub HTTP ${e.code()} for $slug", e)
-            val msg = when (e.code()) {
-                404 -> "Could not find public releases for \"$slug\". Check spelling or publish a GitHub Release."
-                403, 429 -> "GitHub API rate limit reached. Try again shortly."
-                else -> "GitHub check failed (HTTP ${e.code()})."
             }
+
+            val msg = when (latestCode) {
+                403, 429 -> "GitHub API rate limit reached. Try again shortly."
+                else -> "GitHub check failed (HTTP $latestCode)."
+            }
+            Log.w("GitHubUpdateRepo", "GitHub check returned HTTP $latestCode for $slug")
             Result.failure(IllegalStateException(msg))
         } catch (e: Exception) {
-            Log.e("GitHubUpdateRepo", "Failed checking GitHub update for $slug", e)
+            Log.w("GitHubUpdateRepo", "Could not reach GitHub for $slug: ${e.message}")
             Result.failure(IllegalStateException("Could not reach GitHub. Check internet connection."))
         }
+    }
+
+    private fun GitHubReleaseDto.toReleaseInfo(slug: String, currentVersionName: String): GitHubReleaseInfo {
+        val apkAssets = assets.filter { asset ->
+            asset.name.endsWith(".apk", ignoreCase = true) && asset.browserDownloadUrl.isNotBlank()
+        }
+        val apkAsset = apkAssets.firstOrNull { !it.name.contains("debug", ignoreCase = true) }
+            ?: apkAssets.firstOrNull()
+        val cleanRemote = normalizeVersion(tagName)
+        val newer = !draft && isNewerVersion(tagName, currentVersionName)
+        val fallbackUrl = htmlUrl.ifBlank { "https://github.com/$slug/releases/latest" }
+        return GitHubReleaseInfo(
+            repoSlug = slug,
+            latestVersionTag = tagName,
+            latestVersionClean = cleanRemote,
+            releaseTitle = name?.takeIf { it.isNotBlank() } ?: "Release $tagName",
+            releaseNotes = body?.trim().orEmpty().ifBlank { "Update available on GitHub." },
+            releasePageUrl = fallbackUrl,
+            apkDownloadUrl = apkAsset?.browserDownloadUrl,
+            apkAssetName = apkAsset?.name,
+            apkAssetSizeBytes = apkAsset?.size ?: 0L,
+            publishedDate = publishedAt?.take(10),
+            isNewerThanCurrent = newer
+        )
     }
 
     companion object {
@@ -190,11 +240,13 @@ class GitHubUpdateRepository {
         }
 
         fun normalizeVersion(raw: String): String {
-            return raw.trim()
-                .removePrefix("v")
-                .removePrefix("V")
-                .substringBefore('+')
-                .trim()
+            val noBuildMeta = raw.trim().substringBefore('+').trim()
+            val firstDigitIdx = noBuildMeta.indexOfFirst { it.isDigit() }
+            return if (firstDigitIdx >= 0) {
+                noBuildMeta.substring(firstDigitIdx).trim()
+            } else {
+                noBuildMeta.removePrefix("v").removePrefix("V").trim()
+            }
         }
 
         fun isNewerVersion(remoteRaw: String, currentRaw: String): Boolean {
@@ -218,6 +270,20 @@ class GitHubUpdateRepository {
             val remoteHasPre = '-' in remoteNorm
             val currentHasPre = '-' in currentNorm
             return !remoteHasPre && currentHasPre
+        }
+
+        fun shouldAutoPushUpdate(
+            release: GitHubReleaseInfo,
+            dismissedTag: String,
+            autoDownloadEnabled: Boolean,
+            sessionSkippedTags: Set<String> = emptySet()
+        ): Boolean {
+            if (!release.isNewerThanCurrent) return false
+            if (!autoDownloadEnabled) return false
+            if (release.apkDownloadUrl.isNullOrBlank()) return false
+            if (dismissedTag == release.latestVersionTag) return false
+            if (release.latestVersionTag in sessionSkippedTags) return false
+            return true
         }
     }
 }

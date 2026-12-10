@@ -19,7 +19,6 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,12 +40,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -88,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.BuildConfig
 import com.example.data.model.PlantCatalog
 import com.example.data.model.PotEntity
 import com.example.data.model.PotLifecycleStage
@@ -116,6 +116,8 @@ fun AiHealthAndReportsScreen(
     onExportPdf: suspend () -> Uri,
     onExportCsv: suspend () -> Uri,
     onShowMessage: (String) -> Unit,
+    hasUpdateAvailable: Boolean = false,
+    onOpenAppUpdates: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -133,7 +135,6 @@ fun AiHealthAndReportsScreen(
     var selectedSpeciesName by remember { mutableStateOf<String?>(null) }
     var speciesMenuExpanded by remember { mutableStateOf(false) }
     var showApplyToPotDialog by remember { mutableStateOf<TreatmentEntity?>(null) }
-    var showDetailsExpanded by remember { mutableStateOf(false) }
 
     val cameraPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -159,7 +160,6 @@ fun AiHealthAndReportsScreen(
                 }
                 capturedBitmap = bmp
                 cameraOpen = false
-                showDetailsExpanded = false
                 onAnalyzeLeaf(bmp, selectedSpeciesName)
             }.onFailure {
                 onShowMessage("Could not load selected image: ${it.localizedMessage}")
@@ -278,7 +278,6 @@ fun AiHealthAndReportsScreen(
                                 onPhotoCaptured = { bmp ->
                                     capturedBitmap = bmp
                                     cameraOpen = false
-                                    showDetailsExpanded = false
                                     onAnalyzeLeaf(bmp, selectedSpeciesName)
                                 },
                                 onError = { msg -> onShowMessage(msg) },
@@ -422,18 +421,65 @@ fun AiHealthAndReportsScreen(
                         Card(
                             colors = CardDefaults.cardColors(containerColor = sevColor.copy(alpha = 0.10f)),
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("leaf_diagnosis_result_card")
                         ) {
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.padding(16.dp)
                             ) {
+                                if (d.isSamplePreview) {
+                                    Surface(
+                                        color = StatusWarningYellow.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Info,
+                                                contentDescription = null,
+                                                tint = StatusWarningYellow,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "AI leaf diagnostics require Firebase. Showing a sample preview.",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (d.detectedPlantName.isNotBlank()) {
+                                    Surface(
+                                        color = ForestPrimary.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = "Detected Plant: ${d.detectedPlantName}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = ForestPrimary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(d.conditionName, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                                    Text(
+                                        text = d.conditionName,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
                                     Surface(color = sevColor, shape = RoundedCornerShape(8.dp)) {
                                         Text(
                                             text = "${d.severity} • ${d.confidencePercent}%",
@@ -444,72 +490,85 @@ fun AiHealthAndReportsScreen(
                                     }
                                 }
 
-                                if (d.likelyCause.isNotBlank()) {
-                                    Text(d.likelyCause, style = MaterialTheme.typography.bodyMedium)
+                                // Problem Detail Section (always visible immediately)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "Problem Detail",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = sevColor
+                                        )
+                                        if (d.likelyCause.isNotBlank()) {
+                                            Text(
+                                                text = d.likelyCause,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                        if (d.symptomsObserved.isNotEmpty()) {
+                                            Text(
+                                                text = "Visible Symptoms",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            d.symptomsObserved.forEach { sym ->
+                                                Text("• $sym", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    }
                                 }
 
-                                // Primary Action CTA
+                                // How to Fix Section (always visible immediately)
                                 val matchedTreatment = floorPlanState.treatments.firstOrNull { it.id == d.matchedTreatmentId }
                                 Surface(
                                     color = MaterialTheme.colorScheme.surface,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(12.dp)
+                                    ) {
                                         Text(
-                                            text = "Recommended: ${d.recommendedTreatmentName}",
+                                            text = "How to Fix",
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                             color = ForestPrimary
                                         )
-                                        if (matchedTreatment != null) {
-                                            Button(
-                                                onClick = { showApplyToPotDialog = matchedTreatment },
-                                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-                                            ) {
-                                                Text("Apply to a Pot")
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Expandable Details & Steps (keeps result view calm)
-                                TextButton(
-                                    onClick = { showDetailsExpanded = !showDetailsExpanded },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = if (showDetailsExpanded) "Hide Steps & Symptoms" else "Show Steps & Symptoms",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = if (showDetailsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                AnimatedVisibility(visible = showDetailsExpanded) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (d.symptomsObserved.isNotEmpty()) {
-                                            Text("Symptoms", style = MaterialTheme.typography.labelLarge)
-                                            d.symptomsObserved.forEach { sym ->
-                                                Text("• $sym", style = MaterialTheme.typography.bodySmall)
-                                            }
-                                        }
+                                        Text(
+                                            text = "Recommended Treatment: ${d.recommendedTreatmentName}",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = ForestPrimary
+                                        )
                                         if (d.actionSteps.isNotEmpty()) {
-                                            Text("Steps", style = MaterialTheme.typography.labelLarge)
                                             d.actionSteps.forEachIndexed { idx, step ->
-                                                Text("${idx + 1}. $step", style = MaterialTheme.typography.bodySmall)
+                                                Text(
+                                                    text = "${idx + 1}. $step",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
                                             }
                                         }
                                         if (d.preventiveTip.isNotBlank()) {
                                             Text(
-                                                text = "Tip: ${d.preventiveTip}",
+                                                text = "Prevention: ${d.preventiveTip}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        }
+                                        if (matchedTreatment != null) {
+                                            Button(
+                                                onClick = { showApplyToPotDialog = matchedTreatment },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                            ) {
+                                                Text("Apply to a Pot")
+                                            }
                                         }
                                     }
                                 }
@@ -611,6 +670,59 @@ fun AiHealthAndReportsScreen(
                             Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Export CSV Logs")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("app_about_updates_card")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("RayFlora App & GitHub Updates", style = MaterialTheme.typography.titleMedium)
+                                val autoStateLabel = if (floorPlanState.preferences.autoUpdateEnabled) {
+                                    if (floorPlanState.preferences.autoDownloadUpdates) "Auto-push & APK download ON"
+                                    else "Auto-push alerts ON"
+                                } else {
+                                    "Manual check"
+                                }
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • $autoStateLabel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = onOpenAppUpdates,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_check_updates_btn")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (hasUpdateAvailable) "New Update Ready — View & Download" else "Check for Updates")
                         }
                     }
                 }

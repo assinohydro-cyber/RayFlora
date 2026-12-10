@@ -7,12 +7,15 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "qhome_prefs")
+
+const val DEFAULT_GITHUB_REPO = "assinohydro-cyber/RayFlora"
 
 data class StudioPreferences(
     val floorPlanImageUri: String? = null,
@@ -25,8 +28,13 @@ data class StudioPreferences(
     val activeFloorPlanId: String = "plan_main",
     val isLoaded: Boolean = false,
     val hasConfiguredLocation: Boolean = false,
-    val githubRepo: String = "",
-    val dismissedUpdateTag: String = ""
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
+    val dismissedUpdateTag: String = "",
+    val autoUpdateEnabled: Boolean = true,
+    val autoDownloadUpdates: Boolean = true,
+    val lastNotifiedUpdateTag: String = "",
+    val lastUpdateCheckAtMillis: Long = 0L,
+    val hasPromptedNotificationPermission: Boolean = false
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -42,6 +50,11 @@ class PreferencesRepository(private val context: Context) {
         val LOCATION_CONFIGURED = booleanPreferencesKey("location_configured")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
+        val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
+        val AUTO_DOWNLOAD_UPDATES = booleanPreferencesKey("auto_download_updates")
+        val LAST_NOTIFIED_UPDATE_TAG = stringPreferencesKey("last_notified_update_tag")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val PROMPTED_NOTIF_PERM = booleanPreferencesKey("prompted_notif_perm")
     }
 
     val preferences: Flow<StudioPreferences> = context.dataStore.data.map { prefs ->
@@ -58,8 +71,13 @@ class PreferencesRepository(private val context: Context) {
             activeFloorPlanId = prefs[Keys.ACTIVE_FLOOR_PLAN_ID] ?: "plan_main",
             isLoaded = true,
             hasConfiguredLocation = configured,
-            githubRepo = prefs[Keys.GITHUB_REPO] ?: "",
-            dismissedUpdateTag = prefs[Keys.DISMISSED_UPDATE_TAG] ?: ""
+            githubRepo = prefs[Keys.GITHUB_REPO] ?: DEFAULT_GITHUB_REPO,
+            dismissedUpdateTag = prefs[Keys.DISMISSED_UPDATE_TAG] ?: "",
+            autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
+            autoDownloadUpdates = prefs[Keys.AUTO_DOWNLOAD_UPDATES] ?: true,
+            lastNotifiedUpdateTag = prefs[Keys.LAST_NOTIFIED_UPDATE_TAG] ?: "",
+            lastUpdateCheckAtMillis = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            hasPromptedNotificationPermission = prefs[Keys.PROMPTED_NOTIF_PERM] ?: false
         )
     }
 
@@ -98,9 +116,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setGithubRepo(repoSlug: String) {
         context.dataStore.edit { prefs ->
-            val cleaned = repoSlug.trim()
-            if (cleaned.isEmpty()) prefs.remove(Keys.GITHUB_REPO)
-            else prefs[Keys.GITHUB_REPO] = cleaned
+            prefs[Keys.GITHUB_REPO] = repoSlug.trim()
         }
     }
 
@@ -109,5 +125,28 @@ class PreferencesRepository(private val context: Context) {
             if (tag.isBlank()) prefs.remove(Keys.DISMISSED_UPDATE_TAG)
             else prefs[Keys.DISMISSED_UPDATE_TAG] = tag
         }
+    }
+
+    suspend fun setAutoUpdateEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_UPDATE_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoDownloadUpdates(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_DOWNLOAD_UPDATES] = enabled }
+    }
+
+    suspend fun setLastNotifiedUpdateTag(tag: String) {
+        context.dataStore.edit { prefs ->
+            if (tag.isBlank()) prefs.remove(Keys.LAST_NOTIFIED_UPDATE_TAG)
+            else prefs[Keys.LAST_NOTIFIED_UPDATE_TAG] = tag
+        }
+    }
+
+    suspend fun setLastUpdateCheckAtMillis(timestampMillis: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMillis }
+    }
+
+    suspend fun markNotificationPermissionPrompted() {
+        context.dataStore.edit { it[Keys.PROMPTED_NOTIF_PERM] = true }
     }
 }

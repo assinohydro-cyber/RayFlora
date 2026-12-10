@@ -120,6 +120,7 @@ import com.example.ui.components.FirstInstallOrPickerLocationDialog
 import com.example.ui.components.FloorPlanCanvas
 import com.example.ui.components.LeftHistoryDrawer
 import com.example.ui.components.LightMeterPanel
+import com.example.ui.components.LightMeterPlantPickerDialog
 import com.example.ui.components.LogTreatmentWithDateTimeDialog
 import com.example.ui.components.QHomeBrandHeaderLockup
 import com.example.ui.components.drawFloorTexture
@@ -181,6 +182,8 @@ fun FloorPlanScreen(
     onUpdateRoomTileScale: (String, Float) -> Unit = { _, _ -> },
     onUpdateWallEndpoints: (String, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
     onResizeWallByStep: (String, Float) -> Unit = { _, _ -> },
+    onStartLightMeterForPot: (String?, String?) -> Unit = { _, _ -> },
+    onSetLightSensorActive: (Boolean) -> Unit = {},
     hasUpdateAvailable: Boolean = false,
     onOpenAppUpdates: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -194,10 +197,16 @@ fun FloorPlanScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 onRefreshLiveSunTime()
+                onSetLightSensorActive(true)
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
+                onSetLightSensorActive(false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            onSetLightSensorActive(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     var showAddPotDialog by remember { mutableStateOf(false) }
@@ -206,6 +215,7 @@ fun FloorPlanScreen(
     var showLocationDialog by remember { mutableStateOf(false) }
     var showOrientationDialog by remember { mutableStateOf(false) }
     var showFloorPlanManager by remember { mutableStateOf(false) }
+    var showLightMeterPlantPicker by remember { mutableStateOf(false) }
     var floorPickerRoomId by remember { mutableStateOf<String?>(null) }
 
     var layoutZoom by remember { mutableFloatStateOf(1f) }
@@ -249,7 +259,13 @@ fun FloorPlanScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalButton(
-                            onClick = { onOpenLightMeter(!state.isLightMeterOpen) },
+                            onClick = {
+                                if (state.isLightMeterOpen) {
+                                    onOpenLightMeter(false)
+                                } else {
+                                    showLightMeterPlantPicker = true
+                                }
+                            },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("toggle_light_meter_btn")
                         ) {
@@ -673,7 +689,9 @@ fun FloorPlanScreen(
                 onLogTreatment = { tr, ts, dosage, notes ->
                     selectedPot?.let { onLogTreatment(it, tr, ts, dosage, notes) }
                 },
-                onOpenLightMeter = { onOpenLightMeter(true) },
+                onOpenLightMeter = {
+                    onStartLightMeterForPot(selectedPot?.id, selectedPot?.speciesId)
+                },
                 onOpenCareGuide = onOpenCareGuide,
                 onDeletePot = onDeletePot,
                 modifier = Modifier.align(Alignment.CenterStart)
@@ -686,6 +704,7 @@ fun FloorPlanScreen(
                     analysis = analysis,
                     potLabel = selectedPot?.label,
                     hasHardwareSensor = state.hasHardwareLightSensor,
+                    onSwitchPlant = { showLightMeterPlantPicker = true },
                     onClose = { onOpenLightMeter(false) },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
@@ -870,6 +889,30 @@ fun FloorPlanScreen(
                 floorPickerRoomId = null
             },
             onDismiss = { floorPickerRoomId = null }
+        )
+    }
+
+    if (showLightMeterPlantPicker) {
+        LightMeterPlantPickerDialog(
+            activeFloorPlanId = state.activeFloorPlanId,
+            floorPlans = state.floorPlans,
+            activeLayoutPots = state.pots,
+            allPots = state.allPots,
+            potStatuses = state.potStatuses,
+            selectedPotId = state.selectedPotId,
+            onSelectLayoutPot = { pot ->
+                showLightMeterPlantPicker = false
+                onStartLightMeterForPot(pot.id, pot.speciesId)
+            },
+            onSelectCatalogSpecies = { speciesId ->
+                showLightMeterPlantPicker = false
+                onStartLightMeterForPot(null, speciesId)
+            },
+            onSelectGeneralSpot = {
+                showLightMeterPlantPicker = false
+                onStartLightMeterForPot(null, null)
+            },
+            onDismiss = { showLightMeterPlantPicker = false }
         )
     }
 }

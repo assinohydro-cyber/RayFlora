@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -42,13 +41,13 @@ fun QHomeLogoMark(
 ) {
     Surface(
         shape = RoundedCornerShape(cornerRadius),
-        color = Color(0xFF10412C),
-        shadowElevation = 3.dp,
-        border = BorderStroke(1.2.dp, Color(0xFFF0C968).copy(alpha = 0.55f)),
+        color = MaterialTheme.colorScheme.primary,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.6.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)),
         modifier = modifier.size(size)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_qhome_logo_badge),
+            painter = painterResource(id = R.drawable.img_rayflora_logo_badge),
             contentDescription = "RayFlora logo",
             contentScale = ContentScale.Crop
         )
@@ -73,7 +72,7 @@ fun QHomeBrandHeaderLockup(
                 text = buildAnnotatedString {
                     withStyle(
                         SpanStyle(
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.tertiary,
                             fontWeight = FontWeight.ExtraBold
                         )
                     ) {
@@ -82,7 +81,7 @@ fun QHomeBrandHeaderLockup(
                     withStyle(
                         SpanStyle(
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.ExtraBold
                         )
                     ) {
                         append("Flora")

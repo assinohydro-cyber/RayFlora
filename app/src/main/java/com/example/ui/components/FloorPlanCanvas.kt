@@ -1067,9 +1067,16 @@ private fun DrawScope.drawBuildingGroundShadow(
         val top = offsetY + room.y * worldScale
         val w = room.width * worldScale
         val h = room.height * worldScale
+        // Soft wide ambient building footprint shadow
         drawRect(
-            color = Color(0xFF232C27).copy(alpha = 0.08f),
-            topLeft = Offset(left + 5f * worldScale, top + 7f * worldScale),
+            color = Color(0xFF1A241E).copy(alpha = 0.06f),
+            topLeft = Offset(left + 7f * worldScale, top + 10f * worldScale),
+            size = Size(w + 2f * worldScale, h + 2f * worldScale)
+        )
+        // Tight grounded architectural slab shadow
+        drawRect(
+            color = Color(0xFF1A241E).copy(alpha = 0.11f),
+            topLeft = Offset(left + 2.5f * worldScale, top + 4f * worldScale),
             size = Size(w, h)
         )
     }
@@ -1102,44 +1109,63 @@ private fun DrawScope.drawRoomZone(
             worldScale = patternScale
         )
 
-        // Subtle architectural wall-floor ambient occlusion along inner room edges
-        val aoSize = 14f * worldScale
-        val aoColor = Color(0xFF1F2722)
+        // Subtle HD surface illumination & depth gradient across the room floor
         drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(aoColor.copy(alpha = 0.11f), Color.Transparent),
-                startY = top,
-                endY = top + aoSize
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White.copy(alpha = 0.06f), Color(0xFF18201B).copy(alpha = 0.05f)),
+                center = Offset(left + w * 0.45f, top + h * 0.42f),
+                radius = maxOf(w, h) * 0.85f
             ),
             topLeft = Offset(left, top),
-            size = Size(w, aoSize)
+            size = Size(w, h)
+        )
+
+        // Dual-stage architectural wall-floor ambient occlusion & baseboard crease
+        val aoWide = 20f * worldScale
+        val aoTight = 5f * worldScale
+        val aoColor = Color(0xFF18201B)
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(aoColor.copy(alpha = 0.16f), aoColor.copy(alpha = 0.05f), Color.Transparent),
+                startY = top,
+                endY = top + aoWide
+            ),
+            topLeft = Offset(left, top),
+            size = Size(w, aoWide)
         )
         drawRect(
             brush = Brush.horizontalGradient(
-                colors = listOf(aoColor.copy(alpha = 0.10f), Color.Transparent),
+                colors = listOf(aoColor.copy(alpha = 0.15f), aoColor.copy(alpha = 0.04f), Color.Transparent),
                 startX = left,
-                endX = left + aoSize
+                endX = left + aoWide
             ),
             topLeft = Offset(left, top),
-            size = Size(aoSize, h)
+            size = Size(aoWide, h)
         )
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color.Transparent, aoColor.copy(alpha = 0.08f)),
-                startY = top + h - aoSize,
+                colors = listOf(Color.Transparent, aoColor.copy(alpha = 0.04f), aoColor.copy(alpha = 0.13f)),
+                startY = top + h - aoWide,
                 endY = top + h
             ),
-            topLeft = Offset(left, top + h - aoSize),
-            size = Size(w, aoSize)
+            topLeft = Offset(left, top + h - aoWide),
+            size = Size(w, aoWide)
         )
         drawRect(
             brush = Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, aoColor.copy(alpha = 0.08f)),
-                startX = left + w - aoSize,
+                colors = listOf(Color.Transparent, aoColor.copy(alpha = 0.04f), aoColor.copy(alpha = 0.13f)),
+                startX = left + w - aoWide,
                 endX = left + w
             ),
-            topLeft = Offset(left + w - aoSize, top),
-            size = Size(aoSize, h)
+            topLeft = Offset(left + w - aoWide, top),
+            size = Size(aoWide, h)
+        )
+        // Crisp perimeter floor-trim bevel inside room edge
+        drawRect(
+            color = aoColor.copy(alpha = 0.14f),
+            topLeft = Offset(left, top),
+            size = Size(w, h),
+            style = Stroke(width = aoTight.coerceAtLeast(1f))
         )
     }
 
@@ -1366,8 +1392,9 @@ fun DrawScope.drawFloorTexture(
         FloorStyle.TILE -> {
             val tileStep = 48f * worldScale
             val tileTones = listOf(Color(0xFFEEEBE3), Color(0xFFE9E5DC), Color(0xFFF2EFE8))
-            drawRect(color = Color(0xFFC5C0B4), topLeft = Offset(left, top), size = Size(w, h))
+            drawRect(color = Color(0xFFB9B4A7), topLeft = Offset(left, top), size = Size(w, h))
             val grout = (1.6f * worldScale).coerceAtLeast(0.9f)
+            val bevelW = (1.0f * worldScale).coerceAtLeast(0.6f)
             var row = 0
             var ty = top
             while (ty < top + h) {
@@ -1375,16 +1402,32 @@ fun DrawScope.drawFloorTexture(
                 var tx = left
                 while (tx < left + w) {
                     val tone = tileTones[(row * 5 + col * 2) % tileTones.size]
+                    val tlx = tx + grout * 0.5f
+                    val tly = ty + grout * 0.5f
+                    val tsz = (tileStep - grout).coerceAtLeast(2f)
                     drawRect(
                         color = tone,
-                        topLeft = Offset(tx + grout * 0.5f, ty + grout * 0.5f),
-                        size = Size((tileStep - grout).coerceAtLeast(2f), (tileStep - grout).coerceAtLeast(2f))
+                        topLeft = Offset(tlx, tly),
+                        size = Size(tsz, tsz)
+                    )
+                    // HD chamfer highlight (top & left) and shadow lip (bottom & right)
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.55f),
+                        start = Offset(tlx, tly),
+                        end = Offset(tlx + tsz, tly),
+                        strokeWidth = bevelW
                     )
                     drawLine(
-                        color = Color.White.copy(alpha = 0.42f),
-                        start = Offset(tx + grout, ty + grout),
-                        end = Offset(tx + tileStep - grout, ty + grout),
-                        strokeWidth = (0.9f * worldScale).coerceAtLeast(0.6f)
+                        color = Color.White.copy(alpha = 0.35f),
+                        start = Offset(tlx, tly),
+                        end = Offset(tlx, tly + tsz),
+                        strokeWidth = bevelW
+                    )
+                    drawLine(
+                        color = Color(0xFF8C877B).copy(alpha = 0.28f),
+                        start = Offset(tlx, tly + tsz),
+                        end = Offset(tlx + tsz, tly + tsz),
+                        strokeWidth = bevelW
                     )
                     tx += tileStep
                     col++
@@ -1395,11 +1438,12 @@ fun DrawScope.drawFloorTexture(
         }
 
         FloorStyle.MARBLE_TILE -> {
-            // Large honed Carrara-style marble slabs with delicate natural diagonal mineral veins
+            // Large honed Carrara-style marble slabs with delicate natural mineral veins & specular bevels
             val slabStep = 74f * worldScale
             val marbleTones = listOf(Color(0xFFF6F5F1), Color(0xFFF1EFEA), Color(0xFFF9F8F5))
-            drawRect(color = Color(0xFFD5D1C8), topLeft = Offset(left, top), size = Size(w, h))
+            drawRect(color = Color(0xFFCDC8BE), topLeft = Offset(left, top), size = Size(w, h))
             val grout = (1.3f * worldScale).coerceAtLeast(0.8f)
+            val bevelW = (1.0f * worldScale).coerceAtLeast(0.6f)
             var row = 0
             var ty = top
             while (ty < top + h) {
@@ -1408,20 +1452,34 @@ fun DrawScope.drawFloorTexture(
                 while (tx < left + w) {
                     val tone = marbleTones[(row * 3 + col * 5) % marbleTones.size]
                     val drawSize = (slabStep - grout).coerceAtLeast(2f)
+                    val tlx = tx + grout * 0.5f
+                    val tly = ty + grout * 0.5f
                     drawRect(
                         color = tone,
-                        topLeft = Offset(tx + grout * 0.5f, ty + grout * 0.5f),
+                        topLeft = Offset(tlx, tly),
                         size = Size(drawSize, drawSize)
                     )
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.72f),
+                        start = Offset(tlx, tly),
+                        end = Offset(tlx + drawSize, tly),
+                        strokeWidth = bevelW
+                    )
+                    drawLine(
+                        color = Color(0xFFA9A49A).copy(alpha = 0.25f),
+                        start = Offset(tlx, tly + drawSize),
+                        end = Offset(tlx + drawSize, tly + drawSize),
+                        strokeWidth = bevelW
+                    )
                     val flip = ((row + col) % 2 == 0)
-                    val veinColor = Color(0xFFB5B2AA).copy(alpha = 0.45f)
-                    val veinColorSoft = Color(0xFFCBBBA4).copy(alpha = 0.30f)
+                    val veinColor = Color(0xFFA7A39A).copy(alpha = 0.44f)
+                    val veinColorSoft = Color(0xFFCBBBA4).copy(alpha = 0.34f)
                     if (flip) {
                         drawLine(
                             color = veinColor,
                             start = Offset(tx + slabStep * 0.14f, ty + slabStep * 0.82f),
                             end = Offset(tx + slabStep * 0.84f, ty + slabStep * 0.18f),
-                            strokeWidth = (1.3f * worldScale).coerceAtLeast(0.7f)
+                            strokeWidth = (1.4f * worldScale).coerceAtLeast(0.7f)
                         )
                         drawLine(
                             color = veinColorSoft,
@@ -1434,7 +1492,7 @@ fun DrawScope.drawFloorTexture(
                             color = veinColor,
                             start = Offset(tx + slabStep * 0.18f, ty + slabStep * 0.22f),
                             end = Offset(tx + slabStep * 0.86f, ty + slabStep * 0.74f),
-                            strokeWidth = (1.2f * worldScale).coerceAtLeast(0.7f)
+                            strokeWidth = (1.3f * worldScale).coerceAtLeast(0.7f)
                         )
                     }
                     tx += slabStep
@@ -2150,20 +2208,21 @@ private fun DrawScope.drawSolarShadowsAndBeams(
 ) {
     if (!solar.isDaylight) return
 
-    val maxWallShadowWorld = 88f * solar.shadowLengthScale
-    val maxBeamWorld = 220f * solar.shadowLengthScale.coerceIn(0.6f, 2.2f)
+    val maxWallShadowWorld = 96f * solar.shadowLengthScale
+    val maxBeamWorld = 240f * solar.shadowLengthScale.coerceIn(0.65f, 2.25f)
     val sdx = solar.shadowDx
     val sdy = solar.shadowDy
-    val steps = 10
+    val wallSteps = 16
 
-    // 1. Soft natural architectural wall cast shadows
+    // 1. Multi-layered HD architectural wall cast shadows (soft penumbra + body + base contact umbra)
     walls.filter { !it.isWindow }.forEach { wall ->
-        val startOrigins = ArrayList<Offset>(steps + 1)
-        val endPoints = ArrayList<Offset>(steps + 1)
-        val midPoints = ArrayList<Offset>(steps + 1)
+        val startOrigins = ArrayList<Offset>(wallSteps + 1)
+        val endPoints = ArrayList<Offset>(wallSteps + 1)
+        val midPoints = ArrayList<Offset>(wallSteps + 1)
+        val umbraPoints = ArrayList<Offset>(wallSteps + 1)
 
-        for (i in 0..steps) {
-            val t = i.toFloat() / steps
+        for (i in 0..wallSteps) {
+            val t = i.toFloat() / wallSteps
             val wx = wall.startX + (wall.endX - wall.startX) * t
             val wy = wall.startY + (wall.endY - wall.startY) * t
             val rayOriginX = wx + sdx * 3f
@@ -2179,80 +2238,184 @@ private fun DrawScope.drawSolarShadowsAndBeams(
             )
             val ex = wx + sdx * clampedDist
             val ey = wy + sdy * clampedDist
-            val mx = wx + sdx * (clampedDist * 0.45f)
-            val my = wy + sdy * (clampedDist * 0.45f)
+            val mx = wx + sdx * (clampedDist * 0.52f)
+            val my = wy + sdy * (clampedDist * 0.52f)
+            val ux = wx + sdx * (clampedDist * 0.20f)
+            val uy = wy + sdy * (clampedDist * 0.20f)
 
             startOrigins.add(Offset(offsetX + wx * worldScale, offsetY + wy * worldScale))
+            umbraPoints.add(Offset(offsetX + ux * worldScale, offsetY + uy * worldScale))
             midPoints.add(Offset(offsetX + mx * worldScale, offsetY + my * worldScale))
             endPoints.add(Offset(offsetX + ex * worldScale, offsetY + ey * worldScale))
         }
 
-        val outerShadowPath = buildRayPolygonPath(startOrigins, endPoints)
-        val innerShadowPath = buildRayPolygonPath(startOrigins, midPoints)
-
-        drawPath(
-            path = outerShadowPath,
-            color = ShadowSlate.copy(alpha = 0.06f)
-        )
-        drawPath(
-            path = innerShadowPath,
-            color = ShadowSlate.copy(alpha = 0.09f)
-        )
+        drawPath(path = buildRayPolygonPath(startOrigins, endPoints), color = ShadowSlate.copy(alpha = 0.055f))
+        drawPath(path = buildRayPolygonPath(startOrigins, midPoints), color = ShadowSlate.copy(alpha = 0.095f))
+        drawPath(path = buildRayPolygonPath(startOrigins, umbraPoints), color = ShadowSlate.copy(alpha = 0.145f))
     }
 
-    // 2. Natural translucent daylight shafts streaming through windows onto the floor
+    // 2. Realistic 2x2 wooden casement window sunlight panes & cross-frame shadows on the floor
+    val sashColumns = listOf(
+        0.065f to 0.455f, // Left wooden sash glass opening
+        0.545f to 0.935f  // Right wooden sash glass opening
+    )
+    val nearRowRange = 0.0f to 0.43f
+    val crossbarShadowRange = 0.43f to 0.52f
+    val farRowRange = 0.52f to 1.0f
+
     walls.filter { it.isWindow }.forEach { wall ->
-        val startOrigins = ArrayList<Offset>(steps + 1)
-        val endPoints = ArrayList<Offset>(steps + 1)
+        val wdx = wall.endX - wall.startX
+        val wdy = wall.endY - wall.startY
+        val wallLen = hypot(wdx, wdy).coerceAtLeast(1f)
+        // Incidence factor reflects how directly sunlight hits the glass plane
+        val incidence = kotlin.math.abs((wdx * sdy - wdy * sdx) / wallLen).coerceIn(0.28f, 1.0f)
 
-        var avgStart = Offset.Zero
-        var avgEnd = Offset.Zero
+        // Full-beam gradient axis anchored along the window centerline for consistent intensity falloff
+        val midWx = wall.startX + wdx * 0.5f
+        val midWy = wall.startY + wdy * 0.5f
+        val beamGradStart = Offset(offsetX + midWx * worldScale, offsetY + midWy * worldScale)
+        val beamGradEnd = Offset(
+            offsetX + (midWx + sdx * maxBeamWorld) * worldScale,
+            offsetY + (midWy + sdy * maxBeamWorld) * worldScale
+        )
+        val hasValidBeamAxis = hypot(
+            beamGradEnd.x - beamGradStart.x,
+            beamGradEnd.y - beamGradStart.y
+        ) >= 1.5f
 
-        for (i in 0..steps) {
-            val t = i.toFloat() / steps
-            val wx = wall.startX + (wall.endX - wall.startX) * t
-            val wy = wall.startY + (wall.endY - wall.startY) * t
-            val rayOriginX = wx + sdx * 3f
-            val rayOriginY = wy + sdy * 3f
-            val clampedDist = clampRayDistanceToWalls(
-                ox = rayOriginX,
-                oy = rayOriginY,
-                dx = sdx,
-                dy = sdy,
-                maxDist = maxBeamWorld,
-                ignoreWallId = wall.id,
-                solidWalls = solidWalls
-            )
-            val ex = wx + sdx * clampedDist
-            val ey = wy + sdy * clampedDist
+        // Traces a 2D window sub-rectangle [tA..tB] x [fracStart..fracEnd] clamped by solid house walls
+        fun tracePaneBand(
+            tA: Float,
+            tB: Float,
+            fracStart: Float,
+            fracEnd: Float,
+            spanSteps: Int
+        ): Path? {
+            val dStart = maxBeamWorld * fracStart
+            val dEnd = maxBeamWorld * fracEnd
+            val starts = ArrayList<Offset>(spanSteps + 1)
+            val ends = ArrayList<Offset>(spanSteps + 1)
+            var maxReach = 0f
 
-            val sScreen = Offset(offsetX + wx * worldScale, offsetY + wy * worldScale)
-            val eScreen = Offset(offsetX + ex * worldScale, offsetY + ey * worldScale)
+            for (i in 0..spanSteps) {
+                val t = tA + (tB - tA) * (i.toFloat() / spanSteps)
+                val wx = wall.startX + wdx * t
+                val wy = wall.startY + wdy * t
+                val rayOriginX = wx + sdx * 3f
+                val rayOriginY = wy + sdy * 3f
+                val clampedEnd = clampRayDistanceToWalls(
+                    ox = rayOriginX,
+                    oy = rayOriginY,
+                    dx = sdx,
+                    dy = sdy,
+                    maxDist = dEnd,
+                    ignoreWallId = wall.id,
+                    solidWalls = solidWalls
+                )
+                val clampedStart = minOf(dStart, clampedEnd)
+                if (clampedEnd > maxReach) maxReach = clampedEnd
 
-            startOrigins.add(sScreen)
-            endPoints.add(eScreen)
-
-            avgStart += sScreen
-            avgEnd += eScreen
+                starts.add(
+                    Offset(
+                        offsetX + (wx + sdx * clampedStart) * worldScale,
+                        offsetY + (wy + sdy * clampedStart) * worldScale
+                    )
+                )
+                ends.add(
+                    Offset(
+                        offsetX + (wx + sdx * clampedEnd) * worldScale,
+                        offsetY + (wy + sdy * clampedEnd) * worldScale
+                    )
+                )
+            }
+            if (maxReach <= dStart + 1.5f) return null
+            return buildRayPolygonPath(starts, ends)
         }
 
-        val countF = (steps + 1).toFloat()
-        val beamGradStart = Offset(avgStart.x / countF, avgStart.y / countF)
-        val beamGradEnd = Offset(avgEnd.x / countF, avgEnd.y / countF)
-        val beamPath = buildRayPolygonPath(startOrigins, endPoints)
+        if (hasValidBeamAxis) {
+            // Soft warm ambient daylight scatter bloom near the wooden window sill
+            tracePaneBand(0.03f, 0.97f, 0.0f, 0.78f, 8)?.let { scatterPath ->
+                drawPath(
+                    path = scatterPath,
+                    brush = Brush.linearGradient(
+                        0.0f to Color(0xFFFFF8DC).copy(alpha = 0.13f * incidence),
+                        0.45f to Color(0xFFFFE58F).copy(alpha = 0.05f * incidence),
+                        1.0f to Color.Transparent,
+                        start = beamGradStart,
+                        end = beamGradEnd
+                    )
+                )
+            }
 
-        drawPath(
-            path = beamPath,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFFF8D6).copy(alpha = 0.42f),
-                    Color(0xFFFFE793).copy(alpha = 0.25f),
-                    Color(0xFFFFDF73).copy(alpha = 0.05f)
-                ),
-                start = beamGradStart,
-                end = beamGradEnd
+            // Cast the 2x2 grid of 4 sunlit glass pane projections (2 columns x 2 rows)
+            val rows = listOf(nearRowRange, farRowRange)
+            sashColumns.forEach { (colA, colB) ->
+                rows.forEach { (rowStart, rowEnd) ->
+                    tracePaneBand(colA, colB, rowStart, rowEnd, 4)?.let { panePath ->
+                        drawPath(
+                            path = panePath,
+                            brush = Brush.linearGradient(
+                                0.0f to Color(0xFFFFFDF2).copy(alpha = 0.60f * incidence),
+                                0.34f to Color(0xFFFFEEAA).copy(alpha = 0.44f * incidence),
+                                0.72f to Color(0xFFFFDF78).copy(alpha = 0.24f * incidence),
+                                1.0f to Color(0xFFFFD864).copy(alpha = 0.03f * incidence),
+                                start = beamGradStart,
+                                end = beamGradEnd
+                            )
+                        )
+                        // Subtle crisp sunlit edge highlight around each of the 4 window panes
+                        drawPath(
+                            path = panePath,
+                            brush = Brush.linearGradient(
+                                0.0f to Color(0xFFFFFEF7).copy(alpha = 0.28f * incidence),
+                                0.55f to Color(0xFFFFEEAA).copy(alpha = 0.12f * incidence),
+                                1.0f to Color.Transparent,
+                                start = beamGradStart,
+                                end = beamGradEnd
+                            ),
+                            style = Stroke(width = (1.0f * worldScale).coerceAtLeast(0.6f))
+                        )
+                    }
+                }
+            }
+
+            // Cast the vertical center wooden meeting-stile shadow & narrow outer stile shadows
+            val verticalShadowSpans = listOf(
+                0.015f to 0.065f,
+                0.455f to 0.545f,
+                0.935f to 0.985f
             )
-        )
+            verticalShadowSpans.forEachIndexed { idx, (sA, sB) ->
+                val isCenterStile = idx == 1
+                val shadowAlpha = (if (isCenterStile) 0.17f else 0.09f) * incidence
+                tracePaneBand(sA, sB, 0.0f, 0.95f, 2)?.let { stileShadowPath ->
+                    drawPath(
+                        path = stileShadowPath,
+                        brush = Brush.linearGradient(
+                            0.0f to ShadowSlate.copy(alpha = shadowAlpha),
+                            0.65f to ShadowSlate.copy(alpha = shadowAlpha * 0.52f),
+                            1.0f to Color.Transparent,
+                            start = beamGradStart,
+                            end = beamGradEnd
+                        )
+                    )
+                }
+            }
+
+            // Cast the horizontal wooden crossbar muntin shadow splitting the near & far pane rows
+            tracePaneBand(0.055f, 0.945f, crossbarShadowRange.first, crossbarShadowRange.second, 6)?.let { crossbarPath ->
+                drawPath(
+                    path = crossbarPath,
+                    brush = Brush.linearGradient(
+                        0.0f to ShadowSlate.copy(alpha = 0.16f * incidence),
+                        0.55f to ShadowSlate.copy(alpha = 0.14f * incidence),
+                        1.0f to ShadowSlate.copy(alpha = 0.06f * incidence),
+                        start = beamGradStart,
+                        end = beamGradEnd
+                    )
+                )
+            }
+        }
     }
 }
 
@@ -2278,7 +2441,7 @@ private fun DrawScope.drawPotShadow(
     if (!solar.isDaylight) return
 
     val worldPotRadius = 36f * pot.scale
-    val desiredShiftWorld = 20f * pot.scale * solar.shadowLengthScale.coerceIn(0.25f, 1.8f)
+    val desiredShiftWorld = 22f * pot.scale * solar.shadowLengthScale.coerceIn(0.25f, 1.8f)
 
     // Clamp pot shadow along the shadow ray so it never crosses a solid house wall
     val hitDistWorld = clampRayDistanceToWalls(
@@ -2305,15 +2468,21 @@ private fun DrawScope.drawPotShadow(
 
     if (clampedShiftWorld >= 2f) {
         drawCircle(
-            color = ShadowSlate.copy(alpha = 0.09f),
-            radius = radiusPx * 1.04f,
+            color = ShadowSlate.copy(alpha = 0.08f),
+            radius = radiusPx * 1.08f,
             center = Offset(cx + solar.shadowDx * shiftPx, cy + solar.shadowDy * shiftPx)
         )
     }
     drawCircle(
-        color = ShadowSlate.copy(alpha = 0.14f),
-        radius = radiusPx * 0.92f,
-        center = Offset(cx + solar.shadowDx * (shiftPx * 0.55f), cy + solar.shadowDy * (shiftPx * 0.55f))
+        color = ShadowSlate.copy(alpha = 0.13f),
+        radius = radiusPx * 0.94f,
+        center = Offset(cx + solar.shadowDx * (shiftPx * 0.56f), cy + solar.shadowDy * (shiftPx * 0.56f))
+    )
+    // Crisp ambient occlusion contact shadow beneath the pot base
+    drawCircle(
+        color = Color(0xFF1A221E).copy(alpha = 0.20f),
+        radius = radiusPx * 0.84f,
+        center = Offset(cx + solar.shadowDx * (shiftPx * 0.15f), cy + solar.shadowDy * (shiftPx * 0.15f))
     )
 }
 
@@ -2413,27 +2582,41 @@ private fun DrawScope.drawArchitecturalWallsRealistic(
     }
 
     // Layered passes across all solid walls so wall corners & T-junctions join seamlessly
-    // Pass 1: Realistic subtle wall floor-contact shadow
+    // Pass 1a: Wide soft ambient wall height shadow
     solidWalls.forEach { wall ->
         val (p1, p2) = wall.screenEndpoints()
         val w = wall.wallPxWidth()
-        val shift = Offset(2.2f * worldScale, 3.0f * worldScale)
+        val shift = Offset(3.8f * worldScale, 5.2f * worldScale)
         drawLine(
-            color = Color(0xFF1F2722).copy(alpha = 0.16f),
+            color = Color(0xFF1A221E).copy(alpha = 0.09f),
             start = p1 + shift,
             end = p2 + shift,
-            strokeWidth = w + 1.5f * worldScale,
+            strokeWidth = w + 4.5f * worldScale,
             cap = StrokeCap.Square
         )
     }
 
-    // Pass 2: Crisp dark architectural masonry / framing outer cut edge
+    // Pass 1b: Crisp wall floor-contact shadow
+    solidWalls.forEach { wall ->
+        val (p1, p2) = wall.screenEndpoints()
+        val w = wall.wallPxWidth()
+        val shift = Offset(1.8f * worldScale, 2.6f * worldScale)
+        drawLine(
+            color = Color(0xFF1A221E).copy(alpha = 0.22f),
+            start = p1 + shift,
+            end = p2 + shift,
+            strokeWidth = w + 1.4f * worldScale,
+            cap = StrokeCap.Square
+        )
+    }
+
+    // Pass 2: Deep architectural masonry / exterior casing edge
     solidWalls.forEach { wall ->
         val (p1, p2) = wall.screenEndpoints()
         val w = wall.wallPxWidth()
         val isSel = wall.id == selectedWallId
         drawLine(
-            color = if (isSel) StatusDueRed else Color(0xFF39453E),
+            color = if (isSel) StatusDueRed else Color(0xFF2B3630),
             start = p1,
             end = p2,
             strokeWidth = w,
@@ -2441,29 +2624,36 @@ private fun DrawScope.drawArchitecturalWallsRealistic(
         )
     }
 
-    // Pass 3: Architectural plaster/concrete inner core fill
+    // Pass 3: Architectural recessed inner plaster/mortar channel
     solidWalls.forEach { wall ->
         val (p1, p2) = wall.screenEndpoints()
         val w = wall.wallPxWidth()
         val isSel = wall.id == selectedWallId
         drawLine(
-            color = if (isSel) Color(0xFFFFD8D6) else Color(0xFFE5E3DB),
+            color = if (isSel) Color(0xFFFFD8D6) else Color(0xFFD5D2C7),
             start = p1,
             end = p2,
-            strokeWidth = (w * 0.56f).coerceAtLeast(2.5f),
+            strokeWidth = (w * 0.66f).coerceAtLeast(3.0f),
+            cap = StrokeCap.Square
+        )
+        drawLine(
+            color = if (isSel) Color(0xFFFFECEA) else Color(0xFFEBE8E0),
+            start = p1,
+            end = p2,
+            strokeWidth = (w * 0.50f).coerceAtLeast(2.2f),
             cap = StrokeCap.Square
         )
     }
 
-    // Pass 4: Crisp top architectural plaster highlight line
+    // Pass 4: Crisp top architectural plaster specular highlight ridge
     solidWalls.forEach { wall ->
         val (p1, p2) = wall.screenEndpoints()
         val w = wall.wallPxWidth()
         val isSel = wall.id == selectedWallId
         if (!isSel) {
-            val shift = Offset(-0.7f * worldScale, -0.7f * worldScale)
+            val shift = Offset(-0.6f * worldScale, -0.6f * worldScale)
             drawLine(
-                color = Color(0xFFF6F5F0),
+                color = Color(0xFFFAF9F5),
                 start = p1 + shift,
                 end = p2 + shift,
                 strokeWidth = (w * 0.16f).coerceAtLeast(1f),
@@ -2486,22 +2676,29 @@ private fun DrawScope.drawArchitecturalWallsRealistic(
         drawSelectedWallHandlesAndLength(wall, p1, p2)
     }
 
-    // Pass 6: Realistic Architectural Double-Glazed Windows with Sill & Mullion
+    // Pass 6: High-Definition Warm Wooden 2x2 Double-Sash Casement Windows
     windowWalls.forEach { wall ->
         val (p1, p2) = wall.screenEndpoints()
         val isSel = wall.id == selectedWallId
         val dx = p2.x - p1.x
         val dy = p2.y - p1.y
-        val lengthPx = hypot(dx, dy).coerceAtLeast(16f * worldScale)
+        val lengthPx = hypot(dx, dy).coerceAtLeast(18f * worldScale)
         val mid = Offset((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
         val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
 
         val outerLen = lengthPx
-        val outerThick = (wall.wallPxWidth() * 1.15f).coerceAtLeast(8f)
-        val frameCorner = CornerRadius(1.5f * worldScale, 1.5f * worldScale)
+        val outerThick = (wall.wallPxWidth() * 1.22f).coerceAtLeast(9.5f)
+        val frameCorner = CornerRadius(1.8f * worldScale, 1.8f * worldScale)
 
         val sillInset = (2.6f * worldScale).coerceAtLeast(1.5f)
-        val glassH = (outerThick * 0.44f).coerceAtLeast(3f)
+        val innerLen = (outerLen - sillInset * 2f).coerceAtLeast(8f)
+        val innerLeft = -innerLen * 0.5f
+        val glassH = (outerThick * 0.46f).coerceAtLeast(3.4f)
+
+        val woodDark = if (isSel) StatusDueRed else Color(0xFF7D451B)
+        val woodMid = if (isSel) Color(0xFFFFB2AE) else Color(0xFFB56E33)
+        val woodLight = if (isSel) Color(0xFFFFD8D6) else Color(0xFFD99453)
+        val woodHighlight = if (isSel) Color(0xFFFFECEA) else Color(0xFFEBB276)
 
         withTransform({
             translate(left = mid.x, top = mid.y)
@@ -2519,62 +2716,132 @@ private fun DrawScope.drawArchitecturalWallsRealistic(
                 )
             }
 
-            // Window sill shadow
+            // Deep HD timber frame & sill drop shadows
             drawRoundRect(
-                color = Color(0xFF1F2722).copy(alpha = 0.14f),
-                topLeft = Offset(left + 1.5f * worldScale, top + 2.4f * worldScale),
+                color = Color(0xFF1A221E).copy(alpha = 0.11f),
+                topLeft = Offset(left + 2.5f * worldScale, top + 4.0f * worldScale),
+                size = Size(outerLen + 1f * worldScale, outerThick + 1f * worldScale),
+                cornerRadius = frameCorner
+            )
+            drawRoundRect(
+                color = Color(0xFF1A221E).copy(alpha = 0.22f),
+                topLeft = Offset(left + 1.2f * worldScale, top + 2.0f * worldScale),
                 size = Size(outerLen, outerThick),
                 cornerRadius = frameCorner
             )
 
-            // Exterior architectural aluminum/timber frame casing
+            // Outer solid honey-teak timber casing
             drawRoundRect(
-                color = if (isSel) StatusDueRed else Color(0xFF3E4D45),
+                color = woodDark,
                 topLeft = Offset(left, top),
                 size = Size(outerLen, outerThick),
                 cornerRadius = frameCorner
             )
-
-            // Clean stone/aluminum inner sill plate
-            drawRect(
-                color = if (isSel) Color(0xFFFFD8D6) else Color(0xFFEDEBE4),
-                topLeft = Offset(left + sillInset, top + sillInset * 0.7f),
-                size = Size((outerLen - sillInset * 2f).coerceAtLeast(4f), (outerThick - sillInset * 1.4f).coerceAtLeast(3f))
-            )
-
-            // Double-glazed architectural glass pane
-            drawRect(
+            drawRoundRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFB5DCE4), Color(0xFFD8F0F5), Color(0xFFAAD2DC)),
-                    startY = -glassH * 0.5f,
-                    endY = glassH * 0.5f
+                    colors = listOf(woodLight, woodMid, woodDark),
+                    startY = top + 0.8f * worldScale,
+                    endY = top + outerThick - 0.8f * worldScale
                 ),
-                topLeft = Offset(left + sillInset, -glassH * 0.5f),
-                size = Size((outerLen - sillInset * 2f).coerceAtLeast(4f), glassH)
+                topLeft = Offset(left + 0.8f * worldScale, top + 0.8f * worldScale),
+                size = Size((outerLen - 1.6f * worldScale).coerceAtLeast(4f), (outerThick - 1.6f * worldScale).coerceAtLeast(3f)),
+                cornerRadius = frameCorner
             )
 
-            // Crisp architectural glass divider & reflection line
-            drawLine(
-                color = Color(0xFF3B5A63).copy(alpha = 0.72f),
-                start = Offset(left + sillInset, 0f),
-                end = Offset(left + outerLen - sillInset, 0f),
-                strokeWidth = (1.1f * worldScale).coerceAtLeast(0.8f)
+            // Beveled inner wooden sill plate & warm grain highlight
+            val sillTop = top + sillInset * 0.68f
+            val sillH = (outerThick - sillInset * 1.36f).coerceAtLeast(3.2f)
+            drawRect(
+                color = woodLight,
+                topLeft = Offset(innerLeft, sillTop),
+                size = Size(innerLen, sillH)
             )
             drawLine(
-                color = Color.White.copy(alpha = 0.68f),
-                start = Offset(left + sillInset * 2f, -glassH * 0.25f),
-                end = Offset(left + outerLen * 0.58f, -glassH * 0.25f),
-                strokeWidth = (1.0f * worldScale).coerceAtLeast(0.7f)
+                color = woodHighlight.copy(alpha = 0.80f),
+                start = Offset(innerLeft, sillTop),
+                end = Offset(innerLeft + innerLen, sillTop),
+                strokeWidth = (0.9f * worldScale).coerceAtLeast(0.5f)
             )
-            // Center window mullion bar
-            if (outerLen > 56f * worldScale) {
+
+            // Left & Right double-sash glazing openings (mirroring the 2x2 wooden casement window)
+            val centerStileW = (4.6f * worldScale).coerceAtLeast(2.6f)
+            val outerStileW = (2.8f * worldScale).coerceAtLeast(1.5f)
+            val halfInner = innerLen * 0.5f
+            val sashGlassW = (halfInner - outerStileW - centerStileW * 0.5f).coerceAtLeast(2f)
+            val sashBoxes = listOf(
+                innerLeft + outerStileW to sashGlassW,
+                centerStileW * 0.5f to sashGlassW
+            )
+
+            sashBoxes.forEach { (sx, sw) ->
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF83B8C7),
+                            Color(0xFFE2F5FA),
+                            Color(0xFFBCE5EF),
+                            Color(0xFF7BB0BE)
+                        ),
+                        startY = -glassH * 0.5f,
+                        endY = glassH * 0.5f
+                    ),
+                    topLeft = Offset(sx, -glassH * 0.5f),
+                    size = Size(sw, glassH)
+                )
+                // Dark wood sash rabbet border around each sash glass
+                drawRect(
+                    color = woodDark.copy(alpha = 0.78f),
+                    topLeft = Offset(sx, -glassH * 0.5f),
+                    size = Size(sw, glassH),
+                    style = Stroke(width = (0.95f * worldScale).coerceAtLeast(0.5f))
+                )
+                // Horizontal wooden muntin crossbar dividing upper & lower glass rows inside each sash
                 drawLine(
-                    color = if (isSel) StatusDueRed else Color(0xFF47574E),
-                    start = Offset(0f, top + 1f),
-                    end = Offset(0f, top + outerThick - 1f),
-                    strokeWidth = (2.2f * worldScale).coerceAtLeast(1.2f)
+                    color = woodMid,
+                    start = Offset(sx, 0f),
+                    end = Offset(sx + sw, 0f),
+                    strokeWidth = (1.5f * worldScale).coerceAtLeast(0.8f)
+                )
+                drawLine(
+                    color = woodHighlight.copy(alpha = 0.75f),
+                    start = Offset(sx, -0.45f * worldScale),
+                    end = Offset(sx + sw, -0.45f * worldScale),
+                    strokeWidth = (0.6f * worldScale).coerceAtLeast(0.4f)
+                )
+                // Subtle diagonal sky reflection in upper and lower pane halves
+                drawLine(
+                    color = Color.White.copy(alpha = 0.72f),
+                    start = Offset(sx + sw * 0.16f, -glassH * 0.36f),
+                    end = Offset(sx + sw * 0.48f, -glassH * 0.12f),
+                    strokeWidth = (0.95f * worldScale).coerceAtLeast(0.55f),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.45f),
+                    start = Offset(sx + sw * 0.52f, glassH * 0.12f),
+                    end = Offset(sx + sw * 0.84f, glassH * 0.36f),
+                    strokeWidth = (0.8f * worldScale).coerceAtLeast(0.5f),
+                    cap = StrokeCap.Round
                 )
             }
+
+            // Central wooden double meeting stile (split seam showing left & right casements)
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(woodMid, woodLight, woodMid),
+                    startX = -centerStileW * 0.5f,
+                    endX = centerStileW * 0.5f
+                ),
+                topLeft = Offset(-centerStileW * 0.5f, top + 0.7f * worldScale),
+                size = Size(centerStileW, outerThick - 1.4f * worldScale)
+            )
+            // Fine vertical center join line between left & right wooden sashes
+            drawLine(
+                color = woodDark.copy(alpha = 0.85f),
+                start = Offset(0f, top + 0.9f * worldScale),
+                end = Offset(0f, top + outerThick - 0.9f * worldScale),
+                strokeWidth = (0.85f * worldScale).coerceAtLeast(0.5f)
+            )
         }
 
         if (isSel) {

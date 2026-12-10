@@ -52,7 +52,9 @@ data class SunlightAnalysis(
     val rating: SuitabilityRating,
     val plantRequirement: LightLevelRequirement?,
     val summary: String,
-    val recommendation: String
+    val recommendation: String,
+    val speciesCommonName: String? = null,
+    val isSensorDriven: Boolean = false
 )
 
 object SunCalculator {
@@ -246,7 +248,8 @@ object SunCalculator {
         hourDecimal: Double,
         sensorLux: Float?,
         northOffsetDeg: Double = 0.0,
-        utcOffsetHours: Double? = null
+        utcOffsetHours: Double? = null,
+        fallbackSpeciesId: String? = null
     ): SunlightAnalysis {
         val solar = computeSolarPosition(
             latitudeDeg = latitudeDeg,
@@ -277,14 +280,16 @@ object SunCalculator {
             else -> (clearSkyOutdoorLux * 0.08).toInt()
         }.coerceIn(50, 95_000)
 
-        // Blend with real device ambient light sensor when available & plausible (> 5 lux)
-        val effectiveLux = if (sensorLux != null && sensorLux > 5f) {
-            ((modeledLux * 0.55f) + (sensorLux * 0.45f)).toInt()
+        // When the phone's light sensor delivers a live reading, evaluate that true measured lux directly
+        val isSensorDriven = sensorLux != null
+        val effectiveLux = if (sensorLux != null) {
+            sensorLux.roundToInt().coerceAtLeast(0)
         } else {
             modeledLux
         }
 
-        val species = selectedPot?.speciesId?.let { PlantCatalog.byId(it) }
+        val speciesId = selectedPot?.speciesId ?: fallbackSpeciesId
+        val species = speciesId?.let { PlantCatalog.byId(it) }
         val requirement = species?.lightRequirement
 
         val (score, rating, summary, recommendation) = evaluateSuitability(
@@ -294,7 +299,8 @@ object SunCalculator {
             nearWindow = nearWindow,
             isOutdoor = isOutdoor,
             solar = solar,
-            speciesName = species?.commonName
+            speciesName = species?.commonName,
+            isSensorDriven = isSensorDriven
         )
 
         return SunlightAnalysis(
@@ -307,7 +313,9 @@ object SunCalculator {
             rating = rating,
             plantRequirement = requirement,
             summary = summary,
-            recommendation = recommendation
+            recommendation = recommendation,
+            speciesCommonName = species?.commonName,
+            isSensorDriven = isSensorDriven
         )
     }
 
@@ -318,9 +326,10 @@ object SunCalculator {
         nearWindow: Boolean,
         isOutdoor: Boolean,
         solar: SolarPosition,
-        speciesName: String?
+        speciesName: String?,
+        isSensorDriven: Boolean = false
     ): Quad<Int, SuitabilityRating, String, String> {
-        if (solar.elevationDeg <= 1.0) {
+        if (!isSensorDriven && solar.elevationDeg <= 1.0) {
             return Quad(
                 35,
                 SuitabilityRating.TOO_MUCH_SHADE,
@@ -332,6 +341,7 @@ object SunCalculator {
         val target = requirement ?: LightLevelRequirement.BRIGHT_INDIRECT
         val minLux = target.minRecommendedLux
         val maxLux = target.maxRecommendedLux
+        val subject = speciesName ?: "Selected spot"
 
         return when {
             lux in minLux..maxLux -> {
@@ -343,46 +353,75 @@ object SunCalculator {
                 } else {
                     SuitabilityRating.OPTIMAL
                 }
-                val subject = speciesName ?: "Selected spot"
-                Quad(
-                    score,
-                    rating,
-                    "$subject receives ideal light ($lux lux) for ${target.label.lowercase()}.",
-                    if (nearWindow) "Window sunlight beam hits cleanly without harsh thermal stress."
-                    else "Keep pot at this spot and rotate 90° weekly for even canopy growth."
-                )
+                val summaryMsg = if (isSensorDriven) {
+                    "Good light for $subject! Mobile sensor measured $lux lux (ideal: $minLux–$maxLux lux)."
+                } else {
+                    "$subject receives ideal light ($lux lux) for ${target.label.lowercase()}."
+                }
+                val tipMsg = if (isSensorDriven) {
+                    "Current spot matches $subject's ${target.label.lowercase()} requirement."
+                } else if (nearWindow) {
+                    "Window sunlight beam hits cleanly without harsh thermal stress."
+                } else {
+                    "Keep pot at this spot and rotate 90° weekly for even canopy growth."
+                }
+                Quad(score, rating, summaryMsg, tipMsg)
             }
             lux > maxLux -> {
                 val excessRatio = ((lux - maxLux).toFloat() / maxLux.coerceAtLeast(1)).coerceIn(0f, 1.5f)
                 val score = (75 - excessRatio * 35).toInt().coerceIn(28, 74)
+                val summaryMsg = if (isSensorDriven) {
+                    "Too bright for $subject ($lux lux measured vs. $maxLux lux max for ${target.label.lowercase()})."
+                } else {
+                    "Direct sun intensity ($lux lux) exceeds ${target.label} comfort ceiling."
+                }
                 Quad(
                     score,
                     SuitabilityRating.HARSH_DIRECT_SUN,
-                    "Direct sun intensity ($lux lux) exceeds ${target.label} comfort ceiling.",
+                    summaryMsg,
                     "Shift pot 1–1.5 m deeper indoors or behind a sheer curtain to prevent leaf scorch."
                 )
             }
             lux >= (minLux * 0.55f).toInt() -> {
                 val score = (58 + ((lux.toFloat() / minLux) * 20)).toInt().coerceIn(55, 79)
+                val summaryMsg = if (isSensorDriven) {
+                    "Slightly dim for $subject ($lux lux measured; prefers $minLux–$maxLux lux)."
+                } else {
+                    "Partial shade ($lux lux). Slightly below optimal ${target.label} threshold."
+                }
                 Quad(
                     score,
                     SuitabilityRating.GOOD_PARTIAL,
-                    "Partial shade ($lux lux). Slightly below optimal ${target.label} threshold.",
-                    if (occluded) "Wall shadow clips the beam here—shift closer to a south or east window."
-                    else "Acceptable for maintenance, though growth will be slower than full window exposure."
+                    summaryMsg,
+                    if (isSensorDriven) {
+                        "Move slightly closer to a bright window or sunlit patio edge for faster growth."
+                    } else if (occluded) {
+                        "Wall shadow clips the beam here—shift closer to a south or east window."
+                    } else {
+                        "Acceptable for maintenance, though growth will be slower than full window exposure."
+                    }
                 )
             }
             else -> {
                 val score = ((lux.toFloat() / minLux.coerceAtLeast(1)) * 50).toInt().coerceIn(12, 49)
                 val rating = SuitabilityRating.TOO_MUCH_SHADE
-                val cause = if (occluded) "Solid wall shadow blocks direct sun rays at this time."
-                else if (!isOutdoor && !nearWindow) "Deep interior corner receives weak sky bounce."
-                else "Low solar elevation limits available light."
+                val summaryMsg = if (isSensorDriven) {
+                    "Too dark for $subject ($lux lux measured; needs $minLux–$maxLux lux for ${target.label.lowercase()})."
+                } else {
+                    val cause = if (occluded) "Solid wall shadow blocks direct sun rays at this time."
+                    else if (!isOutdoor && !nearWindow) "Deep interior corner receives weak sky bounce."
+                    else "Low solar elevation limits available light."
+                    "Too much shade ($lux lux) for ${speciesName ?: "this spot"}. $cause"
+                }
                 Quad(
                     score,
                     rating,
-                    "Too much shade ($lux lux) for ${speciesName ?: "this spot"}. $cause",
-                    "Relocate toward an unobstructed South/East window or Garden Terrace."
+                    summaryMsg,
+                    if (isSensorDriven) {
+                        "Place $subject closer to an unobstructed sunlit window, terrace, or grow light."
+                    } else {
+                        "Relocate toward an unobstructed South/East window or Garden Terrace."
+                    }
                 )
             }
         }

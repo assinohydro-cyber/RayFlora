@@ -1,11 +1,16 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,18 +33,24 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -48,6 +59,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
+import com.example.notifications.AppUpdateWorker
+import com.example.notifications.TreatmentReminderWorker
 import com.example.ui.components.FirstInstallOrPickerLocationDialog
 import com.example.ui.components.GitHubUpdatesDialog
 import com.example.ui.components.NavTabIconType
@@ -95,11 +108,15 @@ private sealed class AppDestination(
 }
 
 class MainActivity : ComponentActivity() {
+    private var updateDeepLinkSignal by mutableIntStateOf(0)
+    private var updateAutoDownloadRequested by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Mandatory Step 1: Configure App Check with launch intent before any UI or ViewModels
         configureAppCheck(this, intent)
+        consumeUpdateIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
@@ -107,14 +124,38 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             QHomePlantsTheme(darkTheme = false) {
-                QHomePlantsApp()
+                QHomePlantsApp(
+                    updateDeepLinkSignal = updateDeepLinkSignal,
+                    updateAutoDownloadRequested = updateAutoDownloadRequested
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeUpdateIntent(intent)
+    }
+
+    private fun consumeUpdateIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(AppUpdateWorker.EXTRA_OPEN_UPDATES, false) == true) {
+            updateAutoDownloadRequested = intent.getBooleanExtra(AppUpdateWorker.EXTRA_AUTO_DOWNLOAD_UPDATE, false)
+            updateDeepLinkSignal++
+            intent.removeExtra(AppUpdateWorker.EXTRA_OPEN_UPDATES)
+            intent.removeExtra(AppUpdateWorker.EXTRA_AUTO_DOWNLOAD_UPDATE)
         }
     }
 }
 
 @Composable
-fun QHomePlantsApp(viewModel: QHomeViewModel = viewModel()) {
+fun QHomePlantsApp(
+    viewModel: QHomeViewModel = viewModel(),
+    updateDeepLinkSignal: Int = 0,
+    updateAutoDownloadRequested: Boolean = false
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: AppDestination.FloorPlan.route
@@ -123,11 +164,54 @@ fun QHomePlantsApp(viewModel: QHomeViewModel = viewModel()) {
     val weatherState by viewModel.weatherState.collectAsStateWithLifecycle()
     val aiState by viewModel.aiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
     val showUpdateAvailableDialog by viewModel.showUpdateAvailableDialog.collectAsStateWithLifecycle()
     val selectedSpeciesId by viewModel.selectedGuideSpeciesId.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
 
     var showUpdatesDialog by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.markNotificationPermissionPrompted()
+    }
+
+    LaunchedEffect(
+        floorPlanState.preferences.isLoaded,
+        floorPlanState.preferences.hasConfiguredLocation,
+        floorPlanState.preferences.hasPromptedNotificationPermission
+    ) {
+        val prefs = floorPlanState.preferences
+        if (prefs.isLoaded &&
+            prefs.hasConfiguredLocation &&
+            !prefs.hasPromptedNotificationPermission &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            if (!TreatmentReminderWorker.hasNotificationPermission(context)) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                viewModel.markNotificationPermissionPrompted()
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppForegrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(updateDeepLinkSignal) {
+        if (updateDeepLinkSignal > 0) {
+            showUpdatesDialog = true
+            viewModel.handleUpdateNotificationIntent(autoDownload = updateAutoDownloadRequested)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(bannerMessage) {
@@ -322,6 +406,8 @@ fun QHomePlantsApp(viewModel: QHomeViewModel = viewModel()) {
                             onUpdateRoomTileScale = viewModel::updateRoomTileScale,
                             onUpdateWallEndpoints = viewModel::updateWallEndpoints,
                             onResizeWallByStep = viewModel::resizeWallByStep,
+                            onStartLightMeterForPot = viewModel::startLightMeterForPot,
+                            onSetLightSensorActive = viewModel::setLightSensorActive,
                             hasUpdateAvailable = appUpdateState is AppUpdateUiState.UpdateAvailable,
                             onOpenAppUpdates = { showUpdatesDialog = true }
                         )
@@ -361,7 +447,9 @@ fun QHomePlantsApp(viewModel: QHomeViewModel = viewModel()) {
                             onApplyRecommendedTreatment = viewModel::logTreatmentForPot,
                             onExportPdf = viewModel::generatePdfReport,
                             onExportCsv = viewModel::generateCsvReport,
-                            onShowMessage = viewModel::setBannerMessage
+                            onShowMessage = viewModel::setBannerMessage,
+                            hasUpdateAvailable = appUpdateState is AppUpdateUiState.UpdateAvailable,
+                            onOpenAppUpdates = { showUpdatesDialog = true }
                         )
                     }
                 }
@@ -384,9 +472,16 @@ fun QHomePlantsApp(viewModel: QHomeViewModel = viewModel()) {
     } else if (showUpdatesDialog) {
         GitHubUpdatesDialog(
             savedGithubRepo = floorPlanState.preferences.githubRepo,
+            autoUpdateEnabled = floorPlanState.preferences.autoUpdateEnabled,
+            autoDownloadUpdates = floorPlanState.preferences.autoDownloadUpdates,
             updateState = appUpdateState,
+            apkDownloadState = apkDownloadState,
+            onToggleAutoUpdate = viewModel::setAutoUpdateEnabled,
+            onToggleAutoDownload = viewModel::setAutoDownloadUpdates,
             onSaveAndCheckRepo = viewModel::saveGithubRepoAndCheck,
             onCheckNow = { viewModel.checkForGitHubUpdates(silentOnError = false) },
+            onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+            onInstallDownloadedApk = viewModel::installDownloadedApk,
             onClearRepo = viewModel::clearGithubRepo,
             onDismiss = { showUpdatesDialog = false }
         )
@@ -394,6 +489,9 @@ fun QHomePlantsApp(viewModel: QHomeViewModel = viewModel()) {
         val release = (appUpdateState as AppUpdateUiState.UpdateAvailable).release
         NewUpdateAvailableDialog(
             release = release,
+            apkDownloadState = apkDownloadState,
+            onDownloadUpdate = { viewModel.downloadAndInstallUpdate(release) },
+            onInstallDownloadedApk = viewModel::installDownloadedApk,
             onDismissLater = { viewModel.dismissUpdateAvailableDialog(skipThisTag = false) },
             onSkipVersion = { viewModel.dismissUpdateAvailableDialog(skipThisTag = true) }
         )

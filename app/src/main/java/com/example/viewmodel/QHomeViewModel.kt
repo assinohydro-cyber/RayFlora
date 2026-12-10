@@ -11,6 +11,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.LeafHealthAiRepository
 import com.example.ai.PlantHealthAiRepository
 import com.example.ai.PlantHealthDiagnosis
 import com.example.data.local.PreferencesRepository
@@ -31,7 +32,10 @@ import com.example.data.model.TreatmentCategory
 import com.example.data.model.TreatmentEntity
 import com.example.data.model.TreatmentLogEntity
 import com.example.BuildConfig
+import com.example.data.local.DEFAULT_GITHUB_REPO
 import com.example.data.model.WallSegmentEntity
+import com.example.data.remote.ApkDownloadState
+import com.example.data.remote.ApkUpdateDownloader
 import com.example.data.remote.GitHubReleaseInfo
 import com.example.data.remote.GitHubUpdateRepository
 import com.example.data.remote.WeatherForecastSummary
@@ -44,6 +48,7 @@ import com.example.domain.StatusCalculator
 import com.example.domain.SunCalculator
 import com.example.domain.SunlightAnalysis
 import com.example.domain.WateringCalculator
+import com.example.notifications.AppUpdateWorker
 import com.example.notifications.TreatmentReminderWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -159,8 +164,11 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
     private val repo = QHomeRepository(db.qHomeDao())
     private val prefsRepo = PreferencesRepository(application)
     private val weatherRepo = WeatherRepository()
-    private val aiRepo = PlantHealthAiRepository()
+    private val aiRepo: LeafHealthAiRepository = PlantHealthAiRepository(application)
     private val gitHubUpdateRepo = GitHubUpdateRepository()
+    private val apkDownloader = ApkUpdateDownloader(application)
+    val apkDownloadState: StateFlow<ApkDownloadState> = apkDownloader.state
+    private val sessionAutoDownloadSkippedTags = mutableSetOf<String>()
 
     private val sensorManager = application.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val lightSensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
@@ -177,6 +185,7 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
     private val _sunTime = MutableStateFlow(SunTimeState())
     private val _liveClockTick = MutableStateFlow(System.currentTimeMillis())
     private val _sensorLux = MutableStateFlow<Float?>(null)
+    private val _meterSpeciesId = MutableStateFlow<String?>(null)
 
     private val _weatherState = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
     val weatherState: StateFlow<WeatherUiState> = _weatherState.asStateFlow()
@@ -207,7 +216,8 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
         val isMeterOpen: Boolean,
         val meterSpot: Pair<Float, Float>,
         val sunTime: SunTimeState,
-        val sensorLux: Float?
+        val sensorLux: Float?,
+        val meterSpeciesId: String?
     )
 
     private val interactionFlow = combine(
@@ -221,7 +231,8 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
         _isLightMeterOpen,
         _meterSpot,
         _sunTime,
-        _sensorLux
+        _sensorLux,
+        _meterSpeciesId
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         InteractionBundle(
@@ -235,7 +246,8 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
             isMeterOpen = values[7] as Boolean,
             meterSpot = values[8] as Pair<Float, Float>,
             sunTime = values[9] as SunTimeState,
-            sensorLux = values[10] as Float?
+            sensorLux = values[10] as Float?,
+            meterSpeciesId = values[11] as String?
         )
     }
 
@@ -354,7 +366,8 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
                 hourDecimal = effectiveTime.hourDecimal,
                 sensorLux = ui.sensorLux,
                 northOffsetDeg = data.prefs.houseNorthOffsetDeg.toDouble(),
-                utcOffsetHours = liveLocTime?.utcOffsetHours
+                utcOffsetHours = liveLocTime?.utcOffsetHours,
+                fallbackSpeciesId = ui.meterSpeciesId
             )
         } else null
 
@@ -404,8 +417,13 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
             repo.initializeIfNeeded()
             TreatmentReminderWorker.schedulePeriodicChecks(getApplication())
             val initialPrefs = prefsRepo.preferences.first()
+            if (initialPrefs.autoUpdateEnabled) {
+                AppUpdateWorker.schedulePeriodicChecks(getApplication())
+            } else {
+                AppUpdateWorker.cancelPeriodicChecks(getApplication())
+            }
             refreshWeather(initialPrefs.latitude, initialPrefs.longitude)
-            if (initialPrefs.githubRepo.isNotBlank()) {
+            if (initialPrefs.autoUpdateEnabled && initialPrefs.githubRepo.isNotBlank()) {
                 checkForGitHubUpdates(repoOverride = initialPrefs.githubRepo, silentOnError = true)
             }
         }
@@ -513,7 +531,38 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
 
     fun openLightMeter(open: Boolean) {
         _isLightMeterOpen.value = open
-        if (open && lightSensor != null) {
+        if (open) {
+            _sensorLux.value = null
+            if (lightSensor != null) {
+                sensorManager?.unregisterListener(this)
+                sensorManager?.registerListener(this, lightSensor, SensorManager.SENSOR_DELAY_UI)
+            }
+        } else {
+            _meterSpeciesId.value = null
+            sensorManager?.unregisterListener(this)
+        }
+    }
+
+    fun startLightMeterForPot(potId: String?, speciesIdOverride: String? = null) {
+        val pot = potId?.let { id -> floorPlanState.value.allPots.firstOrNull { it.id == id } }
+        if (pot != null && pot.floorPlanId != floorPlanState.value.activeFloorPlanId) {
+            viewModelScope.launch { prefsRepo.setActiveFloorPlanId(pot.floorPlanId) }
+        }
+        _mode.value = FloorPlanMode.SELECT_POTS
+        _selectedWallId.value = null
+        _selectedRoomId.value = null
+        _isLeftHistoryOpen.value = false
+        _selectedPotId.value = pot?.id
+        if (pot != null) {
+            _meterSpot.value = pot.posX to pot.posY
+        }
+        _meterSpeciesId.value = pot?.speciesId ?: speciesIdOverride
+        openLightMeter(true)
+    }
+
+    fun setLightSensorActive(active: Boolean) {
+        if (active && _isLightMeterOpen.value && lightSensor != null) {
+            sensorManager?.unregisterListener(this)
             sensorManager?.registerListener(this, lightSensor, SensorManager.SENSOR_DELAY_UI)
         } else {
             sensorManager?.unregisterListener(this)
@@ -1044,35 +1093,113 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
 
     fun clearGithubRepo() {
         viewModelScope.launch {
-            prefsRepo.setGithubRepo("")
+            prefsRepo.setGithubRepo(DEFAULT_GITHUB_REPO)
             prefsRepo.setDismissedUpdateTag("")
-            _appUpdateState.value = AppUpdateUiState.Idle
-            _showUpdateAvailableDialog.value = false
+            apkDownloader.reset()
+            checkForGitHubUpdates(repoOverride = DEFAULT_GITHUB_REPO, silentOnError = false)
         }
     }
 
-    fun checkForGitHubUpdates(repoOverride: String? = null, silentOnError: Boolean = false) {
-        val repoInput = repoOverride?.trim()?.takeIf { it.isNotEmpty() }
-            ?: floorPlanState.value.preferences.githubRepo
-        if (repoInput.isBlank()) {
-            if (!silentOnError) {
-                _appUpdateState.value = AppUpdateUiState.Error("Add your GitHub repository (owner/repo) first.")
-            }
-            return
+    fun downloadAndInstallUpdate(release: GitHubReleaseInfo) {
+        val url = release.apkDownloadUrl ?: return
+        apkDownloader.startDownload(
+            scope = viewModelScope,
+            apkUrl = url,
+            versionTag = release.latestVersionTag,
+            assetName = release.apkAssetName
+        )
+    }
+
+    fun installDownloadedApk() {
+        val note = apkDownloader.installDownloadedApk()
+        if (note != null) {
+            _statusBannerMessage.value = note
         }
+    }
+
+    fun setAutoUpdateEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoUpdateEnabled(enabled)
+            if (enabled) {
+                AppUpdateWorker.schedulePeriodicChecks(getApplication())
+                checkForGitHubUpdates(silentOnError = true)
+            } else {
+                AppUpdateWorker.cancelPeriodicChecks(getApplication())
+            }
+        }
+    }
+
+    fun setAutoDownloadUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoDownloadUpdates(enabled)
+            if (enabled) {
+                val available = (_appUpdateState.value as? AppUpdateUiState.UpdateAvailable)?.release
+                if (available != null &&
+                    !available.apkDownloadUrl.isNullOrBlank() &&
+                    available.latestVersionTag !in sessionAutoDownloadSkippedTags
+                ) {
+                    downloadAndInstallUpdate(available)
+                }
+            }
+        }
+    }
+
+    fun markNotificationPermissionPrompted() {
+        viewModelScope.launch { prefsRepo.markNotificationPermissionPrompted() }
+    }
+
+    fun onAppForegrounded() {
+        viewModelScope.launch {
+            val prefs = prefsRepo.preferences.first()
+            if (!prefs.autoUpdateEnabled || prefs.githubRepo.isBlank()) return@launch
+            val currentState = _appUpdateState.value
+            if (currentState is AppUpdateUiState.Checking) return@launch
+            val elapsedMs = System.currentTimeMillis() - prefs.lastUpdateCheckAtMillis
+            if (elapsedMs >= FOREGROUND_UPDATE_RECHECK_MS ||
+                currentState is AppUpdateUiState.Idle ||
+                currentState is AppUpdateUiState.Error
+            ) {
+                checkForGitHubUpdates(repoOverride = prefs.githubRepo, silentOnError = true)
+            }
+        }
+    }
+
+    fun handleUpdateNotificationIntent(autoDownload: Boolean) {
+        checkForGitHubUpdates(silentOnError = false, forceAutoDownload = autoDownload)
+    }
+
+    fun checkForGitHubUpdates(
+        repoOverride: String? = null,
+        silentOnError: Boolean = false,
+        forceAutoDownload: Boolean = false
+    ) {
+        val repoInput = repoOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: floorPlanState.value.preferences.githubRepo.ifBlank { DEFAULT_GITHUB_REPO }
         viewModelScope.launch {
             _appUpdateState.value = AppUpdateUiState.Checking
             val result = gitHubUpdateRepo.checkLatestUpdate(
                 rawRepoInput = repoInput,
                 currentVersionName = BuildConfig.VERSION_NAME
             )
+            prefsRepo.setLastUpdateCheckAtMillis(System.currentTimeMillis())
             result.fold(
                 onSuccess = { release ->
                     if (release.isNewerThanCurrent) {
                         _appUpdateState.value = AppUpdateUiState.UpdateAvailable(release)
-                        val dismissed = prefsRepo.preferences.first().dismissedUpdateTag
-                        if (!silentOnError || dismissed != release.latestVersionTag) {
+                        val prefs = prefsRepo.preferences.first()
+                        if (!silentOnError || prefs.dismissedUpdateTag != release.latestVersionTag) {
                             _showUpdateAvailableDialog.value = true
+                        }
+                        val shouldAutoPush = forceAutoDownload ||
+                            GitHubUpdateRepository.shouldAutoPushUpdate(
+                                release = release,
+                                dismissedTag = prefs.dismissedUpdateTag,
+                                autoDownloadEnabled = prefs.autoDownloadUpdates,
+                                sessionSkippedTags = sessionAutoDownloadSkippedTags
+                            )
+                        if (shouldAutoPush && !release.apkDownloadUrl.isNullOrBlank()) {
+                            prefsRepo.setLastNotifiedUpdateTag(release.latestVersionTag)
+                            downloadAndInstallUpdate(release)
                         }
                     } else {
                         _appUpdateState.value = AppUpdateUiState.UpToDate(
@@ -1096,12 +1223,17 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
 
     fun dismissUpdateAvailableDialog(skipThisTag: Boolean = false) {
         _showUpdateAvailableDialog.value = false
-        if (skipThisTag) {
-            val tag = (_appUpdateState.value as? AppUpdateUiState.UpdateAvailable)?.release?.latestVersionTag
-            if (!tag.isNullOrBlank()) {
+        val tag = (_appUpdateState.value as? AppUpdateUiState.UpdateAvailable)?.release?.latestVersionTag
+        if (!tag.isNullOrBlank()) {
+            sessionAutoDownloadSkippedTags.add(tag)
+            if (skipThisTag) {
                 viewModelScope.launch { prefsRepo.setDismissedUpdateTag(tag) }
             }
         }
+    }
+
+    companion object {
+        private const val FOREGROUND_UPDATE_RECHECK_MS = 15 * 60_000L
     }
 
     fun setHouseDirection(northOffsetDeg: Float) {

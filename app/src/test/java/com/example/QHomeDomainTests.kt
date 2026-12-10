@@ -232,9 +232,68 @@ class QHomeDomainTests {
         assertEquals(null, GitHubUpdateRepository.parseOwnerRepo("not-a-repo"))
 
         assertTrue(GitHubUpdateRepository.isNewerVersion("v1.2.0", "1.1.0"))
+        assertTrue(GitHubUpdateRepository.isNewerVersion("rayflora-v1.2.0", "1.1.0"))
         assertTrue(GitHubUpdateRepository.isNewerVersion("v1.10.0", "1.2.0"))
         assertTrue(GitHubUpdateRepository.isNewerVersion("2.0", "1.9.9"))
         assertFalse(GitHubUpdateRepository.isNewerVersion("v1.1.0", "1.1.0"))
         assertFalse(GitHubUpdateRepository.isNewerVersion("v1.0.5", "1.1.0"))
+
+        val newerRelease = com.example.data.remote.GitHubReleaseInfo(
+            repoSlug = "assinohydro-cyber/RayFlora",
+            latestVersionTag = "v1.2.0",
+            latestVersionClean = "1.2.0",
+            releaseTitle = "RayFlora v1.2.0",
+            releaseNotes = "Bug fixes",
+            releasePageUrl = "https://github.com/assinohydro-cyber/RayFlora/releases/tag/v1.2.0",
+            apkDownloadUrl = "https://github.com/assinohydro-cyber/RayFlora/releases/download/v1.2.0/RayFlora.apk",
+            publishedDate = "2026-12-09",
+            isNewerThanCurrent = true
+        )
+        assertTrue(GitHubUpdateRepository.shouldAutoPushUpdate(newerRelease, dismissedTag = "", autoDownloadEnabled = true))
+        assertFalse(GitHubUpdateRepository.shouldAutoPushUpdate(newerRelease, dismissedTag = "v1.2.0", autoDownloadEnabled = true))
+        assertFalse(GitHubUpdateRepository.shouldAutoPushUpdate(newerRelease, dismissedTag = "", autoDownloadEnabled = false))
+        assertFalse(GitHubUpdateRepository.shouldAutoPushUpdate(newerRelease.copy(apkDownloadUrl = null), dismissedTag = "", autoDownloadEnabled = true))
+    }
+
+    @Test
+    fun `mobile light sensor reading evaluates plant suitability directly even indoors at night`() {
+        val monsteraPot = PotEntity(
+            id = "m1",
+            label = "Living Room Monstera",
+            lifecycleStage = PotLifecycleStage.PLANTED.name,
+            speciesId = "monstera", // Bright Indirect: 6,500..22,000 lux
+            posX = 300f,
+            posY = 300f,
+            isOutdoor = false
+        )
+
+        // Evening hour (21:00) under a 9,000 lux bright lamp -> should still be good light!
+        val goodSensorAnalysis = SunCalculator.analyzeSpot(
+            x = 300f, y = 300f,
+            selectedPot = monsteraPot,
+            rooms = emptyList(),
+            walls = emptyList(),
+            latitudeDeg = 25.4197, longitudeDeg = 51.4547,
+            month = 12, dayOfMonth = 4, hourDecimal = 21.0,
+            sensorLux = 9_000f
+        )
+        assertTrue(goodSensorAnalysis.isSensorDriven)
+        assertEquals(9_000, goodSensorAnalysis.estimatedLux)
+        assertEquals(SuitabilityRating.BRIGHT_INDIRECT, goodSensorAnalysis.rating)
+        assertTrue(goodSensorAnalysis.summary.contains("Monstera"))
+
+        // Midday outdoors/window model would be high, but live sensor measures dark room (250 lux) -> too dark!
+        val dimSensorAnalysis = SunCalculator.analyzeSpot(
+            x = 300f, y = 300f,
+            selectedPot = monsteraPot,
+            rooms = emptyList(),
+            walls = emptyList(),
+            latitudeDeg = 25.4197, longitudeDeg = 51.4547,
+            month = 6, dayOfMonth = 21, hourDecimal = 12.2,
+            sensorLux = 250f
+        )
+        assertTrue(dimSensorAnalysis.isSensorDriven)
+        assertEquals(250, dimSensorAnalysis.estimatedLux)
+        assertEquals(SuitabilityRating.TOO_MUCH_SHADE, dimSensorAnalysis.rating)
     }
 }
