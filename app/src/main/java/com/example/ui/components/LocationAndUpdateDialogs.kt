@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -483,11 +483,9 @@ fun FirstInstallOrPickerLocationDialog(
 fun GitHubUpdatesDialog(
     savedGithubRepo: String,
     autoUpdateEnabled: Boolean = true,
-    autoDownloadUpdates: Boolean = true,
     updateState: AppUpdateUiState,
     apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
     onToggleAutoUpdate: (Boolean) -> Unit = {},
-    onToggleAutoDownload: (Boolean) -> Unit = {},
     onSaveAndCheckRepo: (String) -> Unit,
     onCheckNow: () -> Unit,
     onDownloadUpdate: (GitHubReleaseInfo) -> Unit = {},
@@ -742,11 +740,11 @@ fun GitHubUpdatesDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
-                                    text = "Auto-push repository updates",
+                                    text = "Background update alerts",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                                 )
                                 Text(
-                                    text = "Checks GitHub automatically & sends push alerts",
+                                    text = "Checks GitHub periodically & notifies when a release is live",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -763,29 +761,11 @@ fun GitHubUpdatesDialog(
                             )
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = "Auto-download APK when available",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                                Text(
-                                    text = "Downloads release APK & opens installer automatically",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = autoDownloadUpdates,
-                                enabled = autoUpdateEnabled,
-                                onCheckedChange = onToggleAutoDownload,
-                                modifier = Modifier.testTag("auto_download_update_switch")
-                            )
-                        }
+                        Text(
+                            text = "Mandatory update policy: Whenever a newer GitHub Release is found, RayFlora opens a required update dialog before continuing.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
                             OutlinedButton(
@@ -819,67 +799,117 @@ fun NewUpdateAvailableDialog(
     apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
     onDownloadUpdate: () -> Unit = {},
     onInstallDownloadedApk: () -> Unit = {},
-    onDismissLater: () -> Unit,
-    onSkipVersion: () -> Unit
+    onRecheckUpdates: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    Dialog(onDismissRequest = onDismissLater) {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
+    ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 460.dp)
                 .testTag("new_update_available_dialog")
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
-                    .padding(18.dp)
+                    .padding(20.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CloudDownload,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Update Required",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} → ${release.latestVersionTag}",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
-                    Column {
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
                         Text(
-                            text = "App Update Available",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME} → ${release.latestVersionTag}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary
+                            text = "MANDATORY",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
 
-                Text(
-                    text = release.releaseTitle,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "A new RayFlora release is available on GitHub (${release.repoSlug}). Please download and install this update to continue.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
 
-                Text(
-                    text = release.releaseNotes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 7,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Text(
+                            text = release.releaseTitle,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = release.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 7,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
                 ApkDownloadActionSection(
                     release = release,
@@ -887,20 +917,9 @@ fun NewUpdateAvailableDialog(
                     onDownloadUpdate = onDownloadUpdate,
                     onInstallDownloadedApk = onInstallDownloadedApk,
                     onOpenGitHubRelease = { openExternalUrl(context, release.releasePageUrl) },
+                    onRecheckUpdates = onRecheckUpdates,
                     downloadButtonTag = "update_prompt_download_btn"
                 )
-
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    TextButton(onClick = onSkipVersion) {
-                        Text("Skip Version")
-                    }
-                    TextButton(onClick = onDismissLater) {
-                        Text("Later")
-                    }
-                }
             }
         }
     }
@@ -913,6 +932,7 @@ private fun ApkDownloadActionSection(
     onDownloadUpdate: () -> Unit,
     onInstallDownloadedApk: () -> Unit,
     onOpenGitHubRelease: () -> Unit,
+    onRecheckUpdates: (() -> Unit)? = null,
     downloadButtonTag: String
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -959,11 +979,19 @@ private fun ApkDownloadActionSection(
                 ) {
                     Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Install Update (${apkDownloadState.fileName})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = if (apkDownloadState.awaitingUnknownSourcesPermission) {
+                            "Allow Install & Open Installer"
+                        } else {
+                            "Install Update (${apkDownloadState.fileName})"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 if (apkDownloadState.awaitingUnknownSourcesPermission) {
                     Text(
-                        text = "Allow \"Install unknown apps\" for RayFlora in Android Settings, then tap Install Update above.",
+                        text = "Tap above to allow \"Install unknown apps\" for RayFlora, then return here to install automatically.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -986,14 +1014,14 @@ private fun ApkDownloadActionSection(
                     ) {
                         Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Retry Download Update")
+                        Text("Retry Update")
                     }
                 } else {
                     OutlinedButton(
                         onClick = onOpenGitHubRelease,
                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
                     ) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Open GitHub Release")
                     }
@@ -1016,7 +1044,7 @@ private fun ApkDownloadActionSection(
                     ) {
                         Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Download Update$sizeHint", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Update Now$sizeHint", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
                     Button(
@@ -1026,9 +1054,22 @@ private fun ApkDownloadActionSection(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag(downloadButtonTag)
                     ) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Open GitHub Release")
+                    }
+                    if (onRecheckUpdates != null) {
+                        OutlinedButton(
+                            onClick = onRecheckUpdates,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("recheck_mandatory_update_btn")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Re-check GitHub Release")
+                        }
                     }
                 }
             }

@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.qhomeplants.kvrtxm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1.0"
+    val ciVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()
+    val ciVersionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() }
+    versionCode = ciVersionCode ?: 2
+    versionName = ciVersionName ?: "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

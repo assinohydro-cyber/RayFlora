@@ -165,7 +165,6 @@ fun QHomePlantsApp(
     val aiState by viewModel.aiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
-    val showUpdateAvailableDialog by viewModel.showUpdateAvailableDialog.collectAsStateWithLifecycle()
     val selectedSpeciesId by viewModel.selectedGuideSpeciesId.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
 
@@ -476,11 +475,9 @@ fun QHomePlantsApp(
         GitHubUpdatesDialog(
             savedGithubRepo = floorPlanState.preferences.githubRepo,
             autoUpdateEnabled = floorPlanState.preferences.autoUpdateEnabled,
-            autoDownloadUpdates = floorPlanState.preferences.autoDownloadUpdates,
             updateState = appUpdateState,
             apkDownloadState = apkDownloadState,
             onToggleAutoUpdate = viewModel::setAutoUpdateEnabled,
-            onToggleAutoDownload = viewModel::setAutoDownloadUpdates,
             onSaveAndCheckRepo = viewModel::saveGithubRepoAndCheck,
             onCheckNow = { viewModel.checkForGitHubUpdates(silentOnError = false) },
             onDownloadUpdate = viewModel::downloadAndInstallUpdate,
@@ -488,15 +485,14 @@ fun QHomePlantsApp(
             onClearRepo = viewModel::clearGithubRepo,
             onDismiss = { showUpdatesDialog = false }
         )
-    } else if (showUpdateAvailableDialog && appUpdateState is AppUpdateUiState.UpdateAvailable) {
+    } else if (appUpdateState is AppUpdateUiState.UpdateAvailable) {
         val release = (appUpdateState as AppUpdateUiState.UpdateAvailable).release
         NewUpdateAvailableDialog(
             release = release,
             apkDownloadState = apkDownloadState,
             onDownloadUpdate = { viewModel.downloadAndInstallUpdate(release) },
             onInstallDownloadedApk = viewModel::installDownloadedApk,
-            onDismissLater = { viewModel.dismissUpdateAvailableDialog(skipThisTag = false) },
-            onSkipVersion = { viewModel.dismissUpdateAvailableDialog(skipThisTag = true) }
+            onRecheckUpdates = { viewModel.checkForGitHubUpdates(silentOnError = false) }
         )
     }
 }

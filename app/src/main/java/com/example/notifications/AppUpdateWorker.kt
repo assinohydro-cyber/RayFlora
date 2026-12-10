@@ -51,9 +51,6 @@ class AppUpdateWorker(
         if (!release.isNewerThanCurrent) {
             return Result.success()
         }
-        if (release.latestVersionTag == prefs.dismissedUpdateTag) {
-            return Result.success()
-        }
         if (release.latestVersionTag == prefs.lastNotifiedUpdateTag) {
             return Result.success()
         }

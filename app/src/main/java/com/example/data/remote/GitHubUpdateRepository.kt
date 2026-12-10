@@ -43,7 +43,8 @@ interface GitHubApiService {
     @Headers(
         "Accept: application/vnd.github+json",
         "X-GitHub-Api-Version: 2022-11-28",
-        "User-Agent: RayFlora-Android"
+        "User-Agent: RayFlora-Android",
+        "Cache-Control: no-cache"
     )
     @GET("repos/{owner}/{repo}/releases/latest")
     suspend fun getLatestRelease(
@@ -54,7 +55,8 @@ interface GitHubApiService {
     @Headers(
         "Accept: application/vnd.github+json",
         "X-GitHub-Api-Version: 2022-11-28",
-        "User-Agent: RayFlora-Android"
+        "User-Agent: RayFlora-Android",
+        "Cache-Control: no-cache"
     )
     @GET("repos/{owner}/{repo}/releases")
     suspend fun getReleases(
@@ -66,7 +68,8 @@ interface GitHubApiService {
     @Headers(
         "Accept: application/vnd.github+json",
         "X-GitHub-Api-Version: 2022-11-28",
-        "User-Agent: RayFlora-Android"
+        "User-Agent: RayFlora-Android",
+        "Cache-Control: no-cache"
     )
     @GET("repos/{owner}/{repo}/tags")
     suspend fun getTags(
@@ -123,7 +126,20 @@ class GitHubUpdateRepository {
             if (latestResp.isSuccessful) {
                 val release = latestResp.body()
                 if (release != null) {
-                    return Result.success(release.toReleaseInfo(slug, currentVersionName))
+                    val info = release.toReleaseInfo(slug, currentVersionName)
+                    if (!info.apkDownloadUrl.isNullOrBlank()) {
+                        return Result.success(info)
+                    }
+                    // If latest release has no APK asset yet, inspect recent releases before falling back
+                    val releasesResp = service.getReleases(owner, repo)
+                    if (releasesResp.isSuccessful) {
+                        val withApk = releasesResp.body().orEmpty()
+                            .firstOrNull { !it.draft && it.assets.any { asset -> asset.name.endsWith(".apk", ignoreCase = true) } }
+                        if (withApk != null) {
+                            return Result.success(withApk.toReleaseInfo(slug, currentVersionName))
+                        }
+                    }
+                    return Result.success(info)
                 }
             }
 
@@ -132,7 +148,10 @@ class GitHubUpdateRepository {
                 // Either no stable release published yet, or repo does not exist / is private
                 val releasesResp = service.getReleases(owner, repo)
                 if (releasesResp.isSuccessful) {
-                    val publishedRelease = releasesResp.body().orEmpty().firstOrNull { !it.draft }
+                    val publishedList = releasesResp.body().orEmpty().filter { !it.draft }
+                    val publishedRelease = publishedList.firstOrNull {
+                        it.assets.any { asset -> asset.name.endsWith(".apk", ignoreCase = true) }
+                    } ?: publishedList.firstOrNull()
                     if (publishedRelease != null) {
                         return Result.success(publishedRelease.toReleaseInfo(slug, currentVersionName))
                     }

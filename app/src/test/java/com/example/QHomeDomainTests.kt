@@ -232,10 +232,14 @@ class QHomeDomainTests {
         assertEquals(null, GitHubUpdateRepository.parseOwnerRepo("not-a-repo"))
 
         assertTrue(GitHubUpdateRepository.isNewerVersion("v1.2.0", "1.1.0"))
+        assertTrue(GitHubUpdateRepository.isNewerVersion("v1.1.0.1", "1.1.0"))
+        assertTrue(GitHubUpdateRepository.isNewerVersion("v1.1.0.12", "1.1.0.5"))
+        assertTrue(GitHubUpdateRepository.isNewerVersion("v1.2.0", "1.1.0.12"))
         assertTrue(GitHubUpdateRepository.isNewerVersion("rayflora-v1.2.0", "1.1.0"))
         assertTrue(GitHubUpdateRepository.isNewerVersion("v1.10.0", "1.2.0"))
         assertTrue(GitHubUpdateRepository.isNewerVersion("2.0", "1.9.9"))
         assertFalse(GitHubUpdateRepository.isNewerVersion("v1.1.0", "1.1.0"))
+        assertFalse(GitHubUpdateRepository.isNewerVersion("v1.1.0.5", "1.1.0.5"))
         assertFalse(GitHubUpdateRepository.isNewerVersion("v1.0.5", "1.1.0"))
 
         val newerRelease = com.example.data.remote.GitHubReleaseInfo(

@@ -214,6 +214,16 @@ class ApkUpdateDownloader(private val context: Context) {
         return launchInstallerInternal(ready.apkFile, ready.versionTag)
     }
 
+    fun onHostResumed() {
+        val ready = _state.value as? ApkDownloadState.ReadyToInstall ?: return
+        if (!ready.awaitingUnknownSourcesPermission) return
+        val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            context.packageManager.canRequestPackageInstalls()
+        if (canInstall) {
+            launchInstallerInternal(ready.apkFile, ready.versionTag)
+        }
+    }
+
     private fun launchInstallerInternal(apkFile: File, versionTag: String): String? {
         if (!apkFile.exists()) {
             _state.value = ApkDownloadState.Failed("Update APK file no longer exists. Please download again.")
@@ -263,12 +273,14 @@ class ApkUpdateDownloader(private val context: Context) {
         }
     }
 
-    private fun describeFailureReason(reasonCode: Int): String = when (reasonCode) {
-        DownloadManager.ERROR_CANNOT_RESUME -> "Download could not resume. Please try again."
-        DownloadManager.ERROR_HTTP_DATA_ERROR -> "Network data error while downloading APK."
-        DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Not enough free storage space for update APK."
-        DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "Too many redirects from GitHub download link."
-        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "GitHub release download returned an HTTP error."
+    private fun describeFailureReason(reasonCode: Int): String = when {
+        reasonCode == DownloadManager.ERROR_CANNOT_RESUME -> "Download could not resume. Please try again."
+        reasonCode == DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "An older APK file blocked download. Tap retry to clean and download."
+        reasonCode == DownloadManager.ERROR_HTTP_DATA_ERROR -> "Network data error while downloading APK."
+        reasonCode == DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Not enough free storage space for update APK."
+        reasonCode == DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "Too many redirects from GitHub download link."
+        reasonCode == DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "GitHub release download returned an HTTP error."
+        reasonCode in 400..599 -> "GitHub release download returned HTTP $reasonCode."
         else -> "APK download failed (code $reasonCode). Check internet connection."
     }
 }

@@ -168,7 +168,6 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
     private val gitHubUpdateRepo = GitHubUpdateRepository()
     private val apkDownloader = ApkUpdateDownloader(application)
     val apkDownloadState: StateFlow<ApkDownloadState> = apkDownloader.state
-    private val sessionAutoDownloadSkippedTags = mutableSetOf<String>()
 
     private val sensorManager = application.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val lightSensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
@@ -423,7 +422,7 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
                 AppUpdateWorker.cancelPeriodicChecks(getApplication())
             }
             refreshWeather(initialPrefs.latitude, initialPrefs.longitude)
-            if (initialPrefs.autoUpdateEnabled && initialPrefs.githubRepo.isNotBlank()) {
+            if (initialPrefs.githubRepo.isNotBlank()) {
                 checkForGitHubUpdates(repoOverride = initialPrefs.githubRepo, silentOnError = true)
             }
         }
@@ -1146,15 +1145,6 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
     fun setAutoDownloadUpdates(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setAutoDownloadUpdates(enabled)
-            if (enabled) {
-                val available = (_appUpdateState.value as? AppUpdateUiState.UpdateAvailable)?.release
-                if (available != null &&
-                    !available.apkDownloadUrl.isNullOrBlank() &&
-                    available.latestVersionTag !in sessionAutoDownloadSkippedTags
-                ) {
-                    downloadAndInstallUpdate(available)
-                }
-            }
         }
     }
 
@@ -1163,17 +1153,27 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     fun onAppForegrounded() {
+        apkDownloader.onHostResumed()
         viewModelScope.launch {
             val prefs = prefsRepo.preferences.first()
-            if (!prefs.autoUpdateEnabled || prefs.githubRepo.isBlank()) return@launch
+            if (prefs.githubRepo.isBlank()) return@launch
             val currentState = _appUpdateState.value
             if (currentState is AppUpdateUiState.Checking) return@launch
+            val dlState = apkDownloadState.value
+            if (dlState is ApkDownloadState.Downloading || dlState is ApkDownloadState.ReadyToInstall) {
+                if (currentState is AppUpdateUiState.UpdateAvailable) {
+                    _showUpdateAvailableDialog.value = true
+                }
+                return@launch
+            }
             val elapsedMs = System.currentTimeMillis() - prefs.lastUpdateCheckAtMillis
             if (elapsedMs >= FOREGROUND_UPDATE_RECHECK_MS ||
                 currentState is AppUpdateUiState.Idle ||
                 currentState is AppUpdateUiState.Error
             ) {
                 checkForGitHubUpdates(repoOverride = prefs.githubRepo, silentOnError = true)
+            } else if (currentState is AppUpdateUiState.UpdateAvailable) {
+                _showUpdateAvailableDialog.value = true
             }
         }
     }
@@ -1200,22 +1200,13 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
                 onSuccess = { release ->
                     if (release.isNewerThanCurrent) {
                         _appUpdateState.value = AppUpdateUiState.UpdateAvailable(release)
-                        val prefs = prefsRepo.preferences.first()
-                        if (!silentOnError || prefs.dismissedUpdateTag != release.latestVersionTag) {
-                            _showUpdateAvailableDialog.value = true
-                        }
-                        val shouldAutoPush = forceAutoDownload ||
-                            GitHubUpdateRepository.shouldAutoPushUpdate(
-                                release = release,
-                                dismissedTag = prefs.dismissedUpdateTag,
-                                autoDownloadEnabled = prefs.autoDownloadUpdates,
-                                sessionSkippedTags = sessionAutoDownloadSkippedTags
-                            )
-                        if (shouldAutoPush && !release.apkDownloadUrl.isNullOrBlank()) {
+                        _showUpdateAvailableDialog.value = true
+                        if (forceAutoDownload && !release.apkDownloadUrl.isNullOrBlank()) {
                             prefsRepo.setLastNotifiedUpdateTag(release.latestVersionTag)
                             downloadAndInstallUpdate(release)
                         }
                     } else {
+                        _showUpdateAvailableDialog.value = false
                         _appUpdateState.value = AppUpdateUiState.UpToDate(
                             repoSlug = release.repoSlug,
                             checkedVersion = BuildConfig.VERSION_NAME
@@ -1235,19 +1226,8 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
         }
     }
 
-    fun dismissUpdateAvailableDialog(skipThisTag: Boolean = false) {
-        _showUpdateAvailableDialog.value = false
-        val tag = (_appUpdateState.value as? AppUpdateUiState.UpdateAvailable)?.release?.latestVersionTag
-        if (!tag.isNullOrBlank()) {
-            sessionAutoDownloadSkippedTags.add(tag)
-            if (skipThisTag) {
-                viewModelScope.launch { prefsRepo.setDismissedUpdateTag(tag) }
-            }
-        }
-    }
-
     companion object {
-        private const val FOREGROUND_UPDATE_RECHECK_MS = 15 * 60_000L
+        private const val FOREGROUND_UPDATE_RECHECK_MS = 30_000L
     }
 
     fun setHouseDirection(northOffsetDeg: Float) {
