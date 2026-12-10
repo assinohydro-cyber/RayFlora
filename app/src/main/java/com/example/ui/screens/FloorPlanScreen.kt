@@ -4,6 +4,17 @@ import android.annotation.SuppressLint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -36,6 +47,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -69,7 +82,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,11 +106,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -217,10 +237,24 @@ fun FloorPlanScreen(
     var showFloorPlanManager by remember { mutableStateOf(false) }
     var showLightMeterPlantPicker by remember { mutableStateOf(false) }
     var floorPickerRoomId by remember { mutableStateOf<String?>(null) }
+    var isToolbarExpanded by remember { mutableStateOf(false) }
 
     var layoutZoom by remember { mutableFloatStateOf(1f) }
     var layoutPan by remember { mutableStateOf(Offset.Zero) }
-    var layoutRotationDeg by remember { mutableFloatStateOf(0f) }
+    var manualRotationDeg by remember { mutableFloatStateOf(0f) }
+
+    var unwrappedCompassLayoutDeg by remember { mutableFloatStateOf(-state.preferences.houseNorthOffsetDeg) }
+    LaunchedEffect(state.preferences.houseNorthOffsetDeg) {
+        val desired = -state.preferences.houseNorthOffsetDeg
+        val shortestDelta = ((desired - unwrappedCompassLayoutDeg + 540f) % 360f + 360f) % 360f - 180f
+        unwrappedCompassLayoutDeg += shortestDelta
+    }
+    val animatedCompassLayoutDeg by animateFloatAsState(
+        targetValue = unwrappedCompassLayoutDeg,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "compassLayoutRotation"
+    )
+    val layoutRotationDeg = animatedCompassLayoutDeg + manualRotationDeg
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -358,7 +392,7 @@ fun FloorPlanScreen(
                         (rel.x * sinR + rel.y * cosR) * actualZoom
                     )
                     layoutZoom = newZoom
-                    layoutRotationDeg = (layoutRotationDeg + rotDelta) % 360f
+                    manualRotationDeg = (manualRotationDeg + rotDelta) % 360f
                     layoutPan = centroid + panDelta - viewCenter - rotatedRel
                 },
                 onSelectPot = onSelectPot,
@@ -399,7 +433,11 @@ fun FloorPlanScreen(
                     border = BorderStroke(1.dp, StatusDueRed.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 10.dp, start = 12.dp, end = 88.dp)
+                        .padding(
+                            top = 10.dp,
+                            start = 84.dp,
+                            end = if (isToolbarExpanded) 90.dp else 48.dp
+                        )
                         .testTag("selected_wall_bar")
                 ) {
                     Column(
@@ -471,7 +509,11 @@ fun FloorPlanScreen(
                     border = BorderStroke(1.dp, StatusDueRed.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 10.dp, start = 12.dp, end = 88.dp)
+                        .padding(
+                            top = 10.dp,
+                            start = 84.dp,
+                            end = if (isToolbarExpanded) 90.dp else 48.dp
+                        )
                         .testTag("selected_room_bar")
                 ) {
                     Column(
@@ -554,7 +596,11 @@ fun FloorPlanScreen(
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 10.dp, start = 12.dp, end = 88.dp)
+                        .padding(
+                            top = 10.dp,
+                            start = 84.dp,
+                            end = if (isToolbarExpanded) 90.dp else 48.dp
+                        )
                 ) {
                     val hint = when (state.mode) {
                         FloorPlanMode.DRAW_WALLS -> "Drag to draw wall • Tap wall to resize or delete"
@@ -593,36 +639,92 @@ fun FloorPlanScreen(
                 }
             }
 
-            // Right-Side Floating Vertical Tool Dock
-            RightFloorPlanToolbar(
-                state = state,
-                onSetMode = onSetMode,
-                onUndoWall = onUndoWall,
-                onUndoRoom = onUndoRoom,
-                onToggleGridSnap = onToggleGridSnap,
-                onCancel = onCancelToolOrSelection,
+            // Collapsible Right-Side Tool Dock (collapsed to arrow until tapped)
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(
                         top = 10.dp,
-                        end = 10.dp,
+                        end = 6.dp,
                         bottom = if (state.mode == FloorPlanMode.FLOORING && !state.isLightMeterOpen) 172.dp else 84.dp
                     )
-            )
+            ) {
+                Surface(
+                    onClick = { isToolbarExpanded = !isToolbarExpanded },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.testTag("toggle_toolbar_arrow_btn")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(width = 32.dp, height = 42.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isToolbarExpanded) {
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight
+                            } else {
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft
+                            },
+                            contentDescription = if (isToolbarExpanded) "Hide floor plan toolbar" else "Show floor plan toolbar",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = isToolbarExpanded,
+                    enter = slideInHorizontally(animationSpec = tween(220)) { it } +
+                        expandHorizontally(expandFrom = Alignment.End, animationSpec = tween(220)) +
+                        fadeIn(animationSpec = tween(180)),
+                    exit = slideOutHorizontally(animationSpec = tween(200)) { it } +
+                        shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = tween(200)) +
+                        fadeOut(animationSpec = tween(150))
+                ) {
+                    RightFloorPlanToolbar(
+                        state = state,
+                        onSetMode = onSetMode,
+                        onUndoWall = onUndoWall,
+                        onUndoRoom = onUndoRoom,
+                        onToggleGridSnap = onToggleGridSnap,
+                        onCancel = onCancelToolOrSelection
+                    )
+                }
+            }
+
+            // Redesigned Interactive Sun Compass on Left Side (Top-Start)
+            if (!(state.isLeftHistoryOpen && state.mode == FloorPlanMode.SELECT_POTS)) {
+                LeftSunCompassBadge(
+                    houseNorthOffsetDeg = state.preferences.houseNorthOffsetDeg,
+                    northScreenDeg = state.preferences.houseNorthOffsetDeg + layoutRotationDeg,
+                    layoutRotationDeg = layoutRotationDeg,
+                    sunAzimuthScreenDeg = state.solarPosition.blueprintAzimuthDeg.toFloat() + layoutRotationDeg,
+                    isDaylight = state.solarPosition.isDaylight,
+                    onClick = { showOrientationDialog = true },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 10.dp, start = 10.dp)
+                )
+            }
 
             // Layout View Controls (Zoom, Rotate Layout & House Compass Direction) at Bottom-Start
             if (!state.isLeftHistoryOpen && !state.isLightMeterOpen && state.mode != FloorPlanMode.BATCH_SELECT && state.mode != FloorPlanMode.FLOORING) {
                 LayoutViewControlsPill(
                     zoom = layoutZoom,
-                    rotationDeg = layoutRotationDeg,
+                    rotationDeg = manualRotationDeg,
                     houseNorthDeg = state.preferences.houseNorthOffsetDeg,
                     onZoomIn = { layoutZoom = (layoutZoom * 1.2f).coerceAtMost(3.5f) },
                     onZoomOut = { layoutZoom = (layoutZoom / 1.2f).coerceAtLeast(0.55f) },
-                    onRotateStep = { layoutRotationDeg = (layoutRotationDeg + 45f) % 360f },
+                    onRotateStep = { manualRotationDeg = (manualRotationDeg + 45f) % 360f },
                     onResetView = {
                         layoutZoom = 1f
                         layoutPan = Offset.Zero
-                        layoutRotationDeg = 0f
+                        manualRotationDeg = 0f
                     },
                     onOpenDirection = { showOrientationDialog = true },
                     modifier = Modifier
@@ -631,24 +733,34 @@ fun FloorPlanScreen(
                 )
             }
 
-            // Add Pot FAB (Bottom End)
+            // Compact Add Pot Button (Bottom End)
             if (!state.isLightMeterOpen && state.mode != FloorPlanMode.BATCH_SELECT && state.mode != FloorPlanMode.FLOORING) {
-                FloatingActionButton(
+                Surface(
                     onClick = { showAddPotDialog = true },
-                    containerColor = MaterialTheme.colorScheme.primary,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(16.dp)
+                        .padding(12.dp)
                         .testTag("add_pot_fab")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 14.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add pot")
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add Pot", style = MaterialTheme.typography.labelLarge)
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add pot",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Add Pot",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
                     }
                 }
             }
@@ -847,12 +959,14 @@ fun FloorPlanScreen(
             layoutRotationDeg = layoutRotationDeg,
             houseNorthOffsetDeg = state.preferences.houseNorthOffsetDeg,
             onZoomChange = { layoutZoom = it.coerceIn(0.55f, 3.5f) },
-            onLayoutRotationChange = { layoutRotationDeg = it },
+            onLayoutRotationChange = { newRot ->
+                manualRotationDeg = newRot - animatedCompassLayoutDeg
+            },
             onHouseDirectionChange = onSetHouseDirection,
             onResetView = {
                 layoutZoom = 1f
                 layoutPan = Offset.Zero
-                layoutRotationDeg = 0f
+                manualRotationDeg = 0f
             },
             onDismiss = { showOrientationDialog = false }
         )
@@ -1170,6 +1284,214 @@ private fun SunScrubberBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LeftSunCompassBadge(
+    houseNorthOffsetDeg: Float,
+    northScreenDeg: Float,
+    layoutRotationDeg: Float,
+    sunAzimuthScreenDeg: Float,
+    isDaylight: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val cardinal = cardinalLabel(houseNorthOffsetDeg)
+    val surfaceColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+    val primaryGreen = MaterialTheme.colorScheme.primary
+    val mutedInk = MaterialTheme.colorScheme.onSurfaceVariant
+    val sunGold = SunAmberTertiary
+    val northCrimson = Color(0xFFD32F2F)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = surfaceColor,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.5.dp, borderColor),
+            modifier = Modifier
+                .size(64.dp)
+                .semantics {
+                    contentDescription = "Compass pointing $cardinal (${houseNorthOffsetDeg.toInt()} degrees). Tap to change direction and rotate layout."
+                }
+                .testTag("left_compass_btn")
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+            ) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val radius = (size.minDimension / 2f).coerceAtLeast(1f)
+
+                // Outer degree ring
+                drawCircle(
+                    color = primaryGreen.copy(alpha = 0.14f),
+                    radius = radius * 0.96f,
+                    center = center,
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+
+                // 12 precision architectural degree ticks
+                for (i in 0 until 12) {
+                    val deg = northScreenDeg + i * 30f
+                    val rad = Math.toRadians(deg.toDouble())
+                    val isCardinal = i % 3 == 0
+                    val innerR = radius * if (isCardinal) 0.80f else 0.87f
+                    val outerR = radius * 0.95f
+                    drawLine(
+                        color = if (i == 0) northCrimson else mutedInk.copy(alpha = if (isCardinal) 0.65f else 0.35f),
+                        start = Offset(center.x + (sin(rad) * innerR).toFloat(), center.y - (cos(rad) * innerR).toFloat()),
+                        end = Offset(center.x + (sin(rad) * outerR).toFloat(), center.y - (cos(rad) * outerR).toFloat()),
+                        strokeWidth = if (isCardinal) 1.8.dp.toPx() else 1.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Cardinal labels (N, E, S, W) rotated by northScreenDeg
+                val cardinals = listOf(
+                    "N" to 0f,
+                    "E" to 90f,
+                    "S" to 180f,
+                    "W" to 270f
+                )
+                val labelDist = radius * 0.60f
+                cardinals.forEach { (letter, offsetDeg) ->
+                    val rad = Math.toRadians((northScreenDeg + offsetDeg).toDouble())
+                    val pos = Offset(
+                        center.x + (sin(rad) * labelDist).toFloat(),
+                        center.y - (cos(rad) * labelDist).toFloat()
+                    )
+                    val measured = textMeasurer.measure(
+                        letter,
+                        style = TextStyle(
+                            fontSize = if (letter == "N") 9.5.sp else 7.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (letter == "N") northCrimson else mutedInk.copy(alpha = 0.85f)
+                        )
+                    )
+                    drawText(
+                        measured,
+                        topLeft = Offset(pos.x - measured.size.width / 2f, pos.y - measured.size.height / 2f)
+                    )
+                }
+
+                // Blueprint house-top orientation marker on outer bezel (moves with layout)
+                val houseRad = Math.toRadians(layoutRotationDeg.toDouble())
+                val sinH = sin(houseRad).toFloat()
+                val cosH = cos(houseRad).toFloat()
+                val hTip = Offset(center.x + sinH * radius * 0.98f, center.y - cosH * radius * 0.98f)
+                val hBaseL = Offset(
+                    center.x + sinH * radius * 0.83f - cosH * radius * 0.09f,
+                    center.y - cosH * radius * 0.83f - sinH * radius * 0.09f
+                )
+                val hBaseR = Offset(
+                    center.x + sinH * radius * 0.83f + cosH * radius * 0.09f,
+                    center.y - cosH * radius * 0.83f + sinH * radius * 0.09f
+                )
+                drawPath(
+                    path = Path().apply {
+                        moveTo(hTip.x, hTip.y)
+                        lineTo(hBaseR.x, hBaseR.y)
+                        lineTo(hBaseL.x, hBaseL.y)
+                        close()
+                    },
+                    color = primaryGreen
+                )
+
+                // Sun azimuth ray & glowing orb on bezel during daylight
+                if (isDaylight) {
+                    val sunRad = Math.toRadians(sunAzimuthScreenDeg.toDouble())
+                    val sunOrbCenter = Offset(
+                        center.x + (sin(sunRad) * radius * 0.78f).toFloat(),
+                        center.y - (cos(sunRad) * radius * 0.78f).toFloat()
+                    )
+                    drawLine(
+                        color = sunGold.copy(alpha = 0.55f),
+                        start = center,
+                        end = sunOrbCenter,
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(
+                        color = sunGold.copy(alpha = 0.25f),
+                        radius = 6.5.dp.toPx(),
+                        center = sunOrbCenter
+                    )
+                    drawCircle(
+                        color = sunGold,
+                        radius = 3.8.dp.toPx(),
+                        center = sunOrbCenter
+                    )
+                }
+
+                // Faceted diamond needle pointing along North/South axis
+                val nRad = Math.toRadians(northScreenDeg.toDouble())
+                val sinN = sin(nRad).toFloat()
+                val cosN = cos(nRad).toFloat()
+                val needleLen = radius * 0.42f
+                val needleHalfW = radius * 0.14f
+
+                val northTip = Offset(center.x + sinN * needleLen, center.y - cosN * needleLen)
+                val southTip = Offset(center.x - sinN * needleLen, center.y + cosN * needleLen)
+                val sideLeft = Offset(center.x - cosN * needleHalfW, center.y - sinN * needleHalfW)
+                val sideRight = Offset(center.x + cosN * needleHalfW, center.y + sinN * needleHalfW)
+
+                val northPath = Path().apply {
+                    moveTo(northTip.x, northTip.y)
+                    lineTo(sideRight.x, sideRight.y)
+                    lineTo(center.x, center.y)
+                    lineTo(sideLeft.x, sideLeft.y)
+                    close()
+                }
+                drawPath(northPath, color = northCrimson)
+
+                val southPath = Path().apply {
+                    moveTo(southTip.x, southTip.y)
+                    lineTo(sideLeft.x, sideLeft.y)
+                    lineTo(center.x, center.y)
+                    lineTo(sideRight.x, sideRight.y)
+                    close()
+                }
+                drawPath(southPath, color = primaryGreen.copy(alpha = 0.85f))
+
+                // Center brass pivot hub
+                drawCircle(
+                    color = sunGold,
+                    radius = 2.6.dp.toPx(),
+                    center = center
+                )
+            }
+        }
+
+        // Heading capsule readout beneath the compass
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(10.dp),
+            color = surfaceColor,
+            tonalElevation = 4.dp,
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            Text(
+                text = "$cardinal ${houseNorthOffsetDeg.toInt()}°",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = primaryGreen,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            )
         }
     }
 }

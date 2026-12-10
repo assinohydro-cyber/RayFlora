@@ -754,17 +754,6 @@ fun FloorPlanCanvas(
                     )
                 }
             }
-
-            // 7. Compass Rose & Sun Vector Indicator (screen-fixed top-right, clear of right-side toolbar)
-            drawSunCompassOverlay(
-                solar = state.solarPosition,
-                northScreenDeg = state.preferences.houseNorthOffsetDeg + layoutRotationDeg,
-                sunAzimuthScreenDeg = state.solarPosition.blueprintAzimuthDeg.toFloat() + layoutRotationDeg,
-                center = Offset(size.width - 116.dp.toPx(), 48.dp.toPx()),
-                radius = 25.dp.toPx(),
-                textMeasurer = textMeasurer,
-                inkColor = inkColor
-            )
         }
 
         // 9. Interactive Top-Down Pot Sprites (track layout zoom, pan, rotation + individual spatial transform)
@@ -2868,59 +2857,3 @@ private fun distancePointToSegment(
     return hypot(px - projX, py - projY)
 }
 
-private fun DrawScope.drawSunCompassOverlay(
-    solar: SolarPosition,
-    northScreenDeg: Float,
-    sunAzimuthScreenDeg: Float,
-    center: Offset,
-    radius: Float,
-    textMeasurer: TextMeasurer,
-    inkColor: Color
-) {
-    drawCircle(
-        color = Color.White.copy(alpha = 0.88f),
-        radius = radius,
-        center = center
-    )
-    drawCircle(
-        color = inkColor.copy(alpha = 0.25f),
-        radius = radius,
-        center = center,
-        style = Stroke(width = 1.5.dp.toPx())
-    )
-
-    // North marker rotated by house direction + layout rotation
-    val nRad = Math.toRadians(northScreenDeg.toDouble())
-    val nDist = radius * 0.66f
-    val nCenter = Offset(
-        center.x + (sin(nRad) * nDist).toFloat(),
-        center.y - (cos(nRad) * nDist).toFloat()
-    )
-    val nText = textMeasurer.measure(
-        "N",
-        style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold, color = ForestPrimary)
-    )
-    drawText(
-        nText,
-        topLeft = Offset(nCenter.x - nText.size.width / 2f, nCenter.y - nText.size.height / 2f)
-    )
-
-    // Sun dot on compass rim (only during daylight)
-    if (solar.isDaylight) {
-        val azRad = Math.toRadians(sunAzimuthScreenDeg.toDouble())
-        val sunX = center.x + (sin(azRad) * (radius * 0.72)).toFloat()
-        val sunY = center.y - (cos(azRad) * (radius * 0.72)).toFloat()
-        drawLine(
-            color = Color(0xFFE5A93B),
-            start = center,
-            end = Offset(sunX, sunY),
-            strokeWidth = 2.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-        drawCircle(
-            color = Color(0xFFE5A93B),
-            radius = 5.dp.toPx(),
-            center = Offset(sunX, sunY)
-        )
-    }
-}
