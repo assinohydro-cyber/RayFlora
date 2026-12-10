@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
@@ -120,6 +121,10 @@ fun LeftHistoryDrawer(
     onOpenLightMeter: () -> Unit,
     onOpenCareGuide: (String) -> Unit,
     onDeletePot: (String) -> Unit,
+    onTogglePositionLock: (String) -> Unit = {},
+    onResolveDueTreatment: (PotEntity, String?, TreatmentEntity, Long, String, String) -> Unit = { _, _, tr, ts, d, n ->
+        onLogTreatment(tr, ts, d, n)
+    },
     modifier: Modifier = Modifier
 ) {
     var showLogDialog by remember { mutableStateOf(false) }
@@ -403,10 +408,15 @@ fun LeftHistoryDrawer(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Size (${String.format("%.2fx", sliderScale)})", style = MaterialTheme.typography.labelMedium)
-                                Text("Drag pot on map to move", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = if (pot.isPositionLocked) "Locked in place" else "Drag pot on map to move",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (pot.isPositionLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Slider(
                                 value = sliderScale,
+                                enabled = !pot.isPositionLocked,
                                 onValueChange = {
                                     sliderScale = it
                                     onTransformChange(pot.posX, pot.posY, it, sliderRot)
@@ -417,6 +427,7 @@ fun LeftHistoryDrawer(
                             Text("Rotation (${sliderRot.toInt()}°)", style = MaterialTheme.typography.labelMedium)
                             Slider(
                                 value = sliderRot,
+                                enabled = !pot.isPositionLocked,
                                 onValueChange = {
                                     sliderRot = it
                                     onTransformCommitSafe(pot, sliderScale, it, onTransformChange)
@@ -563,14 +574,53 @@ fun LeftHistoryDrawer(
 
                 item {
                     Spacer(Modifier.height(6.dp))
-                    TextButton(
-                        onClick = { onDeletePot(pot.id) },
-                        colors = ButtonDefaults.textButtonColors(contentColor = StatusDueRed),
-                        modifier = Modifier.fillMaxWidth().testTag("delete_pot_btn")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Remove Pot from Layout")
+                        FilledTonalButton(
+                            onClick = { onTogglePositionLock(pot.id) },
+                            colors = if (pot.isPositionLocked) {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                ButtonDefaults.filledTonalButtonColors()
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("lock_pot_position_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (pot.isPositionLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                contentDescription = if (pot.isPositionLocked) "Unlock pot position" else "Lock pot position",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (pot.isPositionLocked) "Unlock" else "Lock Place",
+                                maxLines = 1
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onDeletePot(pot.id) },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusDueRed),
+                            border = BorderStroke(1.dp, StatusDueRed.copy(alpha = 0.45f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("delete_pot_btn")
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Delete Pot", maxLines = 1)
+                        }
                     }
                 }
             }
@@ -578,12 +628,14 @@ fun LeftHistoryDrawer(
     }
 
     if (showLogDialog && pot != null && treatments.isNotEmpty()) {
+        val dueTreatmentId = statusSummary?.nextDueSchedule?.treatmentId
         LogTreatmentWithDateTimeDialog(
             potLabel = pot.label,
             treatments = treatments,
+            initialTreatmentId = dueTreatmentId,
             onDismiss = { showLogDialog = false },
             onConfirm = { tr, appliedAt, dosage, notes ->
-                onLogTreatment(tr, appliedAt, dosage, notes)
+                onResolveDueTreatment(pot, dueTreatmentId, tr, appliedAt, dosage, notes)
                 showLogDialog = false
             }
         )
@@ -615,10 +667,14 @@ private fun onTransformCommitSafe(
 fun LogTreatmentWithDateTimeDialog(
     potLabel: String,
     treatments: List<TreatmentEntity>,
+    initialTreatmentId: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (TreatmentEntity, Long, String, String) -> Unit
 ) {
-    var selectedTreatment by remember { mutableStateOf(treatments.first()) }
+    val defaultTreatment = remember(treatments, initialTreatmentId) {
+        treatments.firstOrNull { it.id == initialTreatmentId } ?: treatments.first()
+    }
+    var selectedTreatment by remember(defaultTreatment) { mutableStateOf(defaultTreatment) }
     var expanded by remember { mutableStateOf(false) }
     var dosage by remember(selectedTreatment) { mutableStateOf(selectedTreatment.dosageGuide) }
     var notes by remember { mutableStateOf("") }

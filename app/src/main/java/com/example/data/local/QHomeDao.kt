@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.model.FloorPlanEntity
 import com.example.data.model.PotEntity
@@ -142,6 +143,20 @@ interface QHomeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLogs(logs: List<TreatmentLogEntity>)
+
+    @Transaction
+    suspend fun recordTreatmentAndReschedule(
+        log: TreatmentLogEntity,
+        nextSchedule: PotScheduleEntity,
+        replacingDueTreatmentId: String?
+    ) {
+        insertLog(log)
+        deleteScheduleForPotAndTreatment(log.potId, log.treatmentId)
+        if (!replacingDueTreatmentId.isNullOrBlank() && replacingDueTreatmentId != log.treatmentId) {
+            deleteScheduleForPotAndTreatment(log.potId, replacingDueTreatmentId)
+        }
+        insertSchedule(nextSchedule)
+    }
 
     @Query("SELECT COUNT(*) FROM pots")
     suspend fun countPots(): Int

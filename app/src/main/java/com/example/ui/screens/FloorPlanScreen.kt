@@ -206,6 +206,10 @@ fun FloorPlanScreen(
     onSetLightSensorActive: (Boolean) -> Unit = {},
     hasUpdateAvailable: Boolean = false,
     onOpenAppUpdates: () -> Unit = {},
+    onTogglePotPositionLock: (String) -> Unit = {},
+    onResolveDueTreatment: (com.example.data.model.PotEntity, String?, TreatmentEntity, Long, String, String) -> Unit = { p, _, tr, ts, d, n ->
+        onLogTreatment(p, tr, ts, d, n)
+    },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -806,6 +810,8 @@ fun FloorPlanScreen(
                 },
                 onOpenCareGuide = onOpenCareGuide,
                 onDeletePot = onDeletePot,
+                onTogglePositionLock = onTogglePotPositionLock,
+                onResolveDueTreatment = onResolveDueTreatment,
                 modifier = Modifier.align(Alignment.CenterStart)
             )
 

@@ -95,7 +95,8 @@ data class PotEntity(
     val soilType: String = QatarSoilType.POTTING_SOIL_PERLITE_MIX.name,
     val lastWateredAtMillis: Long? = null,
     val nextWaterAtMillis: Long? = null,
-    val floorPlanId: String = DEFAULT_FLOOR_PLAN_ID
+    val floorPlanId: String = DEFAULT_FLOOR_PLAN_ID,
+    val isPositionLocked: Boolean = false
 ) {
     val shape: PotShape
         get() = runCatching { PotShape.valueOf(shapeName) }.getOrDefault(PotShape.ROUND_TERRACOTTA)

@@ -104,6 +104,9 @@ fun TreatmentsScreen(
     onDeleteTreatment: (String) -> Unit,
     onLogTreatmentForPot: (PotEntity, TreatmentEntity, Long, String, String) -> Unit,
     onTriggerNotificationCheck: () -> Unit,
+    onResolveDueTreatmentForPot: (PotEntity, String?, TreatmentEntity, Long, String, String) -> Unit = { p, _, tr, ts, d, n ->
+        onLogTreatmentForPot(p, tr, ts, d, n)
+    },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -111,6 +114,7 @@ fun TreatmentsScreen(
     var expandedTreatmentId by remember { mutableStateOf<String?>(null) }
     var showAddTreatmentDialog by remember { mutableStateOf(false) }
     var logDialogPot by remember { mutableStateOf<PotEntity?>(null) }
+    var logDialogDueTreatmentId by remember { mutableStateOf<String?>(null) }
     var notifPermissionGranted by remember {
         mutableStateOf(TreatmentReminderWorker.hasNotificationPermission(context))
     }
@@ -327,7 +331,10 @@ fun TreatmentsScreen(
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Button(
-                                    onClick = { logDialogPot = pot },
+                                    onClick = {
+                                        logDialogPot = pot
+                                        logDialogDueTreatmentId = status.nextDueSchedule?.treatmentId
+                                    },
                                     colors = ButtonDefaults.buttonColors(containerColor = accent),
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
@@ -450,13 +457,19 @@ fun TreatmentsScreen(
 
     val potForLog = logDialogPot
     if (potForLog != null && state.treatments.isNotEmpty()) {
+        val activeDueId = logDialogDueTreatmentId ?: state.potStatuses[potForLog.id]?.nextDueSchedule?.treatmentId
         LogTreatmentWithDateTimeDialog(
             potLabel = potForLog.label,
             treatments = state.treatments,
-            onDismiss = { logDialogPot = null },
-            onConfirm = { tr, ts, dosage, notes ->
-                onLogTreatmentForPot(potForLog, tr, ts, dosage, notes)
+            initialTreatmentId = activeDueId,
+            onDismiss = {
                 logDialogPot = null
+                logDialogDueTreatmentId = null
+            },
+            onConfirm = { tr, ts, dosage, notes ->
+                onResolveDueTreatmentForPot(potForLog, activeDueId, tr, ts, dosage, notes)
+                logDialogPot = null
+                logDialogDueTreatmentId = null
             }
         )
     }

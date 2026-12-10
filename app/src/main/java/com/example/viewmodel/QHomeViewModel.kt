@@ -599,6 +599,7 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
     fun moveAndTransformPot(potId: String, posX: Float, posY: Float, scale: Float, rotationDeg: Float) {
         val state = floorPlanState.value
         val pot = state.pots.firstOrNull { it.id == potId } ?: return
+        if (pot.isPositionLocked) return
         val clampedX = posX.coerceIn(24f, 976f)
         val clampedY = posY.coerceIn(24f, 1076f)
         val room = state.rooms.firstOrNull { r ->
@@ -614,6 +615,19 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
                 roomName = room?.name ?: "Outdoor Area",
                 isOutdoor = room?.isOutdoor ?: true
             )
+        }
+    }
+
+    fun togglePotPositionLock(potId: String) {
+        val pot = floorPlanState.value.pots.firstOrNull { it.id == potId } ?: return
+        val nextLocked = !pot.isPositionLocked
+        viewModelScope.launch {
+            repo.setPotPositionLocked(pot, nextLocked)
+            _statusBannerMessage.value = if (nextLocked) {
+                "${pot.label} locked in place — accidental movement disabled."
+            } else {
+                "${pot.label} unlocked — drag on map enabled."
+            }
         }
     }
 
@@ -1277,6 +1291,24 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
         dosageUsed: String,
         notes: String
     ) {
+        resolveDueTreatmentForPot(
+            pot = pot,
+            dueTreatmentId = null,
+            treatment = treatment,
+            appliedAtMillis = appliedAtMillis,
+            dosageUsed = dosageUsed,
+            notes = notes
+        )
+    }
+
+    fun resolveDueTreatmentForPot(
+        pot: PotEntity,
+        dueTreatmentId: String?,
+        treatment: TreatmentEntity,
+        appliedAtMillis: Long,
+        dosageUsed: String,
+        notes: String
+    ) {
         if (pot.stage != PotLifecycleStage.PLANTED) {
             _statusBannerMessage.value = "Locked: Plant a species in ${pot.label} before logging treatments."
             return
@@ -1287,7 +1319,8 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
                 treatment = treatment,
                 appliedAtMillis = appliedAtMillis,
                 dosageUsed = dosageUsed,
-                notes = notes
+                notes = notes,
+                replacingDueTreatmentId = dueTreatmentId
             )
             _statusBannerMessage.value = "Logged ${treatment.name} for ${pot.label}"
         }

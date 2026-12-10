@@ -409,7 +409,9 @@ fun QHomePlantsApp(
                             onStartLightMeterForPot = viewModel::startLightMeterForPot,
                             onSetLightSensorActive = viewModel::setLightSensorActive,
                             hasUpdateAvailable = appUpdateState is AppUpdateUiState.UpdateAvailable,
-                            onOpenAppUpdates = { showUpdatesDialog = true }
+                            onOpenAppUpdates = { showUpdatesDialog = true },
+                            onTogglePotPositionLock = viewModel::togglePotPositionLock,
+                            onResolveDueTreatment = viewModel::resolveDueTreatmentForPot
                         )
                     }
 
@@ -422,7 +424,8 @@ fun QHomePlantsApp(
                             onAddCustomTreatment = viewModel::addCustomTreatment,
                             onDeleteTreatment = viewModel::deleteTreatment,
                             onLogTreatmentForPot = viewModel::logTreatmentForPot,
-                            onTriggerNotificationCheck = viewModel::triggerImmediateNotificationCheck
+                            onTriggerNotificationCheck = viewModel::triggerImmediateNotificationCheck,
+                            onResolveDueTreatmentForPot = viewModel::resolveDueTreatmentForPot
                         )
                     }
 

@@ -43,6 +43,7 @@ class QHomeRepository(private val dao: QHomeDao) {
     suspend fun upsertPot(pot: PotEntity) = dao.insertPot(pot)
 
     suspend fun updatePotTransform(pot: PotEntity, posX: Float, posY: Float, scale: Float, rotationDeg: Float, roomName: String, isOutdoor: Boolean) {
+        if (pot.isPositionLocked) return
         dao.updatePot(
             pot.copy(
                 posX = posX,
@@ -53,6 +54,10 @@ class QHomeRepository(private val dao: QHomeDao) {
                 isOutdoor = isOutdoor
             )
         )
+    }
+
+    suspend fun setPotPositionLocked(pot: PotEntity, locked: Boolean) {
+        dao.updatePot(pot.copy(isPositionLocked = locked))
     }
 
     suspend fun transitionPotLifecycle(
@@ -143,33 +148,34 @@ class QHomeRepository(private val dao: QHomeDao) {
         appliedAtMillis: Long,
         dosageUsed: String,
         notes: String,
-        wasWeatherDelayed: Boolean = false
+        wasWeatherDelayed: Boolean = false,
+        replacingDueTreatmentId: String? = null
     ) {
         if (pot.stage != PotLifecycleStage.PLANTED) return
-        dao.insertLog(
-            TreatmentLogEntity(
-                id = UUID.randomUUID().toString(),
-                potId = pot.id,
-                treatmentId = treatment.id,
-                treatmentName = treatment.name,
-                category = treatment.category,
-                appliedAtMillis = appliedAtMillis,
-                dosageUsed = dosageUsed.ifBlank { treatment.dosageGuide },
-                notes = notes,
-                wasWeatherDelayed = wasWeatherDelayed
-            )
+        val log = TreatmentLogEntity(
+            id = UUID.randomUUID().toString(),
+            potId = pot.id,
+            treatmentId = treatment.id,
+            treatmentName = treatment.name,
+            category = treatment.category,
+            appliedAtMillis = appliedAtMillis,
+            dosageUsed = dosageUsed.ifBlank { treatment.dosageGuide },
+            notes = notes,
+            wasWeatherDelayed = wasWeatherDelayed
         )
         val nextDue = appliedAtMillis + treatment.frequencyDays * 86_400_000L
-        dao.deleteScheduleForPotAndTreatment(pot.id, treatment.id)
-        dao.insertSchedule(
-            PotScheduleEntity(
-                id = UUID.randomUUID().toString(),
-                potId = pot.id,
-                treatmentId = treatment.id,
-                nextDueAtMillis = nextDue,
-                lastAppliedAtMillis = appliedAtMillis,
-                postponedReason = null
-            )
+        val nextSchedule = PotScheduleEntity(
+            id = UUID.randomUUID().toString(),
+            potId = pot.id,
+            treatmentId = treatment.id,
+            nextDueAtMillis = nextDue,
+            lastAppliedAtMillis = appliedAtMillis,
+            postponedReason = null
+        )
+        dao.recordTreatmentAndReschedule(
+            log = log,
+            nextSchedule = nextSchedule,
+            replacingDueTreatmentId = replacingDueTreatmentId
         )
     }
 

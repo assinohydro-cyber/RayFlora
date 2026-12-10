@@ -858,8 +858,8 @@ private fun InteractiveTopDownPot(
                         .pointerInput(pot.id) {
                             detectTapGestures(onTap = { onTap() })
                         }
-                        .pointerInput(pot.id, isSelected) {
-                            if (isSelected && !isBatchMode) {
+                        .pointerInput(pot.id, isSelected, pot.isPositionLocked) {
+                            if (!pot.isPositionLocked && isSelected && !isBatchMode) {
                                 detectTransformGestures { _, pan, zoom, rotation ->
                                     val wDelta = screenDeltaToWorld(pan)
                                     liveX = (liveX + wDelta.x).coerceIn(24f, WORLD_WIDTH - 24f)
@@ -868,7 +868,7 @@ private fun InteractiveTopDownPot(
                                     liveRot = (liveRot + rotation) % 360f
                                     onTransformCommit(liveX, liveY, liveScale, liveRot)
                                 }
-                            } else if (!isBatchMode) {
+                            } else if (!pot.isPositionLocked && !isBatchMode) {
                                 detectDragGestures(
                                     onDragEnd = {
                                         onTransformCommit(liveX, liveY, liveScale, liveRot)
@@ -909,6 +909,27 @@ private fun InteractiveTopDownPot(
                     .fillMaxSize()
                     .graphicsLayer { rotationZ = liveRot + layoutRotationDeg }
             )
+        }
+
+        // Position-lock badge at top-left when pot is locked in place
+        if (pot.isPositionLocked) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF455A64))
+                    .border(1.2.dp, Color.White, CircleShape)
+                    .testTag("pot_position_locked_badge_${pot.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Pot locked in place",
+                    tint = Color.White,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
         }
 
         // Batch check or lock/status badge at top-right corner
