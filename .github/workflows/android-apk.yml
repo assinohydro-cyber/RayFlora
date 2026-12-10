@@ -66,6 +66,13 @@ jobs:
           echo "APP_CODE=${APP_CODE}" >> "$GITHUB_ENV"
           echo "Resolved release version: ${APP_VERSION} (code ${APP_CODE}, tag ${TAG_NAME})"
 
+      - name: Verify Firebase configuration file exists
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing from the repository. Push app/google-services.json so AI Plant Health works in built APKs."
+            exit 1
+          fi
+
       - name: Build debug APK
         run: ./gradlew assembleDebug -PappVersionName="${{ env.APP_VERSION }}" -PappVersionCode="${{ env.APP_CODE }}" --stacktrace
 
