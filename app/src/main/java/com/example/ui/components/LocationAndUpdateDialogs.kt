@@ -972,18 +972,27 @@ private fun ApkDownloadActionSection(
             is ApkDownloadState.ReadyToInstall -> {
                 Button(
                     onClick = onInstallDownloadedApk,
+                    enabled = !apkDownloadState.isInstalling,
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("install_downloaded_apk_btn")
                 ) {
-                    Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    if (apkDownloadState.isInstalling) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (apkDownloadState.awaitingUnknownSourcesPermission) {
-                            "Allow Install & Open Installer"
-                        } else {
-                            "Install Update (${apkDownloadState.fileName})"
+                        text = when {
+                            apkDownloadState.isInstalling -> "Preparing Installer..."
+                            apkDownloadState.awaitingUnknownSourcesPermission -> "Allow Install & Open Installer"
+                            else -> "Install Update (${apkDownloadState.fileName})"
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -994,6 +1003,12 @@ private fun ApkDownloadActionSection(
                         text = "Tap above to allow \"Install unknown apps\" for RayFlora, then return here to install automatically.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (!apkDownloadState.statusHint.isNullOrBlank()) {
+                    Text(
+                        text = apkDownloadState.statusHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
             }

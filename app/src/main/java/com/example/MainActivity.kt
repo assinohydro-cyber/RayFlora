@@ -165,6 +165,7 @@ fun QHomePlantsApp(
     val aiState by viewModel.aiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
+    val pendingInstallIntent by viewModel.pendingInstallIntent.collectAsStateWithLifecycle()
     val selectedSpeciesId by viewModel.selectedGuideSpeciesId.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
 
@@ -209,6 +210,16 @@ fun QHomePlantsApp(
         if (updateDeepLinkSignal > 0) {
             showUpdatesDialog = true
             viewModel.handleUpdateNotificationIntent(autoDownload = updateAutoDownloadRequested)
+        }
+    }
+
+    LaunchedEffect(pendingInstallIntent) {
+        val confirmIntent = pendingInstallIntent ?: return@LaunchedEffect
+        viewModel.consumePendingInstallIntent()
+        runCatching {
+            context.startActivity(confirmIntent)
+        }.onFailure { err ->
+            viewModel.setBannerMessage("Could not open Android installer: ${err.localizedMessage ?: "unknown error"}")
         }
     }
 

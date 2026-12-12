@@ -166,8 +166,9 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
     private val weatherRepo = WeatherRepository()
     private val aiRepo: LeafHealthAiRepository = PlantHealthAiRepository(application)
     private val gitHubUpdateRepo = GitHubUpdateRepository()
-    private val apkDownloader = ApkUpdateDownloader(application)
+    private val apkDownloader = ApkUpdateDownloader(application, viewModelScope)
     val apkDownloadState: StateFlow<ApkDownloadState> = apkDownloader.state
+    val pendingInstallIntent = apkDownloader.pendingConfirmIntent
 
     private val sensorManager = application.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val lightSensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
@@ -1116,7 +1117,6 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
     fun downloadAndInstallUpdate(release: GitHubReleaseInfo) {
         val url = release.apkDownloadUrl ?: return
         apkDownloader.startDownload(
-            scope = viewModelScope,
             apkUrl = url,
             versionTag = release.latestVersionTag,
             assetName = release.apkAssetName
@@ -1128,6 +1128,10 @@ class QHomeViewModel(application: Application) : AndroidViewModel(application), 
         if (note != null) {
             _statusBannerMessage.value = note
         }
+    }
+
+    fun consumePendingInstallIntent() {
+        apkDownloader.consumePendingConfirmIntent()
     }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
