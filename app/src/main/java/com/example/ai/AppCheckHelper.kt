@@ -62,6 +62,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed for standalone debug build.")
                 } else {
                     Log.w(TAG, "No debug token or recaptcha_site_key found; falling back to DebugAppCheckProviderFactory.")
+                    prefs.edit().putString(DEBUG_SECRET_KEY, "my-debug-token").commit()
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         DebugAppCheckProviderFactory.getInstance()
                     )
